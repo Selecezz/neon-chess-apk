@@ -46,12 +46,26 @@ jobs:
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
           $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
+      - name: Restore Fixed Debug Keystore
+        env:
+          ANDROID_DEBUG_KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$ANDROID_DEBUG_KEYSTORE_B64" ]; then
+            mkdir -p ~/.android
+            printf '%s' "$ANDROID_DEBUG_KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+            chmod 600 ~/.android/debug.keystore
+            keytool -list -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey
+          else
+            echo "ANDROID_DEBUG_KEYSTORE_B64 not set; Gradle will generate an ephemeral debug keystore."
+          fi
+
       - name: Setup Cordova & Build APK
         run: |
           npm install -g cordova
           cordova platform add android@13.0.0
           cordova plugin add cordova-plugin-inappbrowser
           cordova build android --debug -- --packageType=apk
+          $ANDROID_HOME/build-tools/34.0.0/apksigner verify --print-certs platforms/android/app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4

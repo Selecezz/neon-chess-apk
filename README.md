@@ -106,7 +106,7 @@ Download the latest `ChessHelper-v2.0.0.apk` (Android) or `NeonChessHelper.user.
 
 ### Option 2: Automated Build (GitHub Actions)
 1. Push to `main` or run **Build Android APK** manually from the **Actions** tab.
-2. The workflow runs `test/helper.test.js`, bundles `stockfish.js` into `www/stockfish.js`, and compiles `app-debug.apk`.
+2. The workflow runs `test/helper.test.js`, bundles `stockfish.js` into `www/stockfish.js`, restores the fixed CI debug keystore (`ANDROID_DEBUG_KEYSTORE_B64` secret, if configured, so updates install smoothly over prior builds), and compiles `app-debug.apk`.
 3. Download the `ChessHelper-APK` artifact when the workflow succeeds.
 
 ### Option 3: Local Build & Tests
