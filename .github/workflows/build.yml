@@ -54,7 +54,10 @@ jobs:
             mkdir -p ~/.android
             printf '%s' "$ANDROID_DEBUG_KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
             chmod 600 ~/.android/debug.keystore
-            keytool -list -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey
+            EXPECTED_SHA256=$(keytool -list -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey \
+              | grep -i 'SHA-256' | sed -E 's/.*SHA-256\): *//; s/://g' | tr 'A-F' 'a-f')
+            echo "EXPECTED_SHA256=$EXPECTED_SHA256" >> "$GITHUB_ENV"
+            echo "Restored fixed debug keystore (SHA-256: $EXPECTED_SHA256)"
           else
             echo "ANDROID_DEBUG_KEYSTORE_B64 not set; Gradle will generate an ephemeral debug keystore."
           fi
@@ -64,8 +67,24 @@ jobs:
           npm install -g cordova
           cordova platform add android@13.0.0
           cordova plugin add cordova-plugin-inappbrowser
-          cordova build android --debug -- --packageType=apk
-          $ANDROID_HOME/build-tools/34.0.0/apksigner verify --print-certs platforms/android/app/build/outputs/apk/debug/app-debug.apk
+          if [ -n "$EXPECTED_SHA256" ]; then
+            cordova build android --debug -- --packageType=apk \
+              --keystore="$HOME/.android/debug.keystore" \
+              --storePassword=android \
+              --alias=androiddebugkey \
+              --password=android
+          else
+            cordova build android --debug -- --packageType=apk
+          fi
+          APK_PATH="platforms/android/app/build/outputs/apk/debug/app-debug.apk"
+          CERT_OUT=$($ANDROID_HOME/build-tools/34.0.0/apksigner verify --print-certs "$APK_PATH")
+          echo "$CERT_OUT"
+          if [ -n "$EXPECTED_SHA256" ]; then
+            ACTUAL_SHA256=$(echo "$CERT_OUT" | grep -i 'Signer #1 certificate SHA-256 digest:' | awk '{print $NF}' | tr 'A-F' 'a-f')
+            echo "Expected: $EXPECTED_SHA256"
+            echo "Actual:   $ACTUAL_SHA256"
+            test "$ACTUAL_SHA256" = "$EXPECTED_SHA256"
+          fi
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
