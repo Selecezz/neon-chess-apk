@@ -1,228 +1,300 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-    <title>Neon Chess Pro</title>
+    <title>Chess Helper</title>
     <style>
         * { box-sizing: border-box; }
-        body, html {
-            margin: 0; padding: 0; width: 100%; height: 100%;
-            background: radial-gradient(circle at top, #0f2033 0%, #070e17 70%);
-            color: #e6fbff;
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, monospace;
-            display: flex; flex-direction: column;
-            align-items: center; justify-content: center;
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            background: #121417;
+            color: #f1f5f9;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            display: flex;
+            align-items: center;
+            justify-content: center;
             user-select: none;
-            padding: 16px;
+            -webkit-tap-highlight-color: transparent;
+            padding: 20px;
         }
         .card {
             width: 100%;
-            max-width: 320px;
-            display: flex; flex-direction: column;
-            align-items: center; gap: 12px;
-            padding: 24px 20px;
-            border: 1.5px solid rgba(0, 240, 255, 0.5);
+            max-width: 340px;
+            background: #1b1e23;
+            border: 1px solid #2b3038;
             border-radius: 14px;
-            background: rgba(9, 18, 29, 0.92);
-            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.85);
+            padding: 24px 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
         }
-        .title {
-            font-size: 21px; font-weight: 900; letter-spacing: 1.5px;
-            color: #00f0ff;
-            text-align: center;
-        }
-        .subtitle {
-            font-size: 11px; color: #8fd4e3; letter-spacing: 0.8px;
-            text-align: center;
-            margin-top: -6px;
-        }
-        .feature-pills {
-            display: flex; flex-wrap: wrap; justify-content: center; gap: 6px;
-            margin: 2px 0;
-        }
-        .pill {
-            font-size: 9px; font-weight: 800; letter-spacing: 0.5px;
-            padding: 3px 7px; border-radius: 999px;
-            border: 1px solid rgba(0, 240, 255, 0.35);
-            background: rgba(0, 240, 255, 0.08);
-            color: #9cecff;
-        }
-        .pill.gold {
-            border-color: rgba(255, 209, 102, 0.45);
-            background: rgba(255, 209, 102, 0.1);
-            color: #ffd166;
-        }
-        .status-badge {
-            font-size: 10px; font-weight: 800; letter-spacing: 0.6px;
-            padding: 5px 12px; border-radius: 6px;
-            border: 1px solid #00f59b;
-            background: rgba(0, 245, 155, 0.12);
-            color: #00f59b;
+        .header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
             margin-bottom: 2px;
         }
-        .status-badge.loading {
-            border-color: #ffaa00;
-            background: rgba(255, 170, 0, 0.12);
-            color: #ffaa00;
+        .title {
+            font-size: 20px;
+            font-weight: 700;
+            color: #f8fafc;
+            letter-spacing: -0.2px;
+        }
+        .version {
+            font-size: 11px;
+            font-weight: 600;
+            color: #94a3b8;
+            background: #252a32;
+            padding: 3px 8px;
+            border-radius: 6px;
+        }
+        .subtitle {
+            font-size: 12px;
+            color: #94a3b8;
+            line-height: 1.45;
+            margin-top: -6px;
+        }
+        .status-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 12px;
+            font-weight: 600;
+            color: #cbd5e1;
+            background: #15181c;
+            border: 1px solid #262b33;
+            border-radius: 8px;
+            padding: 8px 12px;
+        }
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #f59e0b;
+            flex-shrink: 0;
+        }
+        .status-dot.ready {
+            background: #22c55e;
+        }
+        .actions {
+            display: flex;
+            flex-direction: column;
+            gap: 9px;
+            margin-top: 2px;
         }
         .btn {
-            width: 100%; padding: 13px 16px;
-            border: 1.5px solid #00f0ff;
-            background: rgba(0, 240, 255, 0.1);
-            color: #ffffff; font-size: 13px; font-family: inherit; font-weight: 800;
-            letter-spacing: 0.5px;
-            border-radius: 8px; cursor: pointer; text-align: center;
-            transition: background 0.15s ease, transform 0.1s ease;
+            width: 100%;
+            padding: 13px 16px;
+            border: 1px solid #303641;
+            background: #232830;
+            color: #f1f5f9;
+            font-size: 14px;
+            font-weight: 600;
+            font-family: inherit;
+            border-radius: 9px;
+            cursor: pointer;
+            text-align: center;
+            transition: background 0.12s ease;
         }
-        .btn:active { background: rgba(0, 240, 255, 0.28); transform: scale(0.99); }
+        .btn:active {
+            background: #2d333e;
+        }
         .btn-primary {
-            background: linear-gradient(90deg, rgba(0, 180, 255, 0.25), rgba(0, 240, 255, 0.2));
-            border-color: #00f0ff;
+            background: #16a34a;
+            border-color: #16a34a;
+            color: #ffffff;
         }
-        .btn-sub {
-            border-color: #ffd166; color: #ffd166;
-            background: rgba(255, 209, 102, 0.08);
+        .btn-primary:active {
+            background: #15803d;
         }
-        .btn-sub:active { background: rgba(255, 209, 102, 0.24); }
-        .hint {
-            font-size: 10px; color: #7ca4b5;
-            text-align: center; line-height: 1.45; margin-top: 2px;
+        .btn-muted {
+            background: transparent;
+            border-color: #2c313a;
+            color: #cbd5e1;
+        }
+        .btn-muted:active {
+            background: #232830;
+        }
+        .note {
+            font-size: 11px;
+            color: #64748b;
+            text-align: center;
+            line-height: 1.45;
+            margin-top: 2px;
         }
     </style>
 </head>
 <body>
     <div class="card">
-        <div class="title">⚡ NEON CHESS PRO</div>
-        <div class="subtitle">SMART AUTO-GAMBIT &amp; ENGINE HUD</div>
+        <div class="header">
+            <div class="title">Chess Helper</div>
+            <span class="version">v2.0.0</span>
+        </div>
+        <div class="subtitle">Simple move arrows with human-style prediction for bots, live games, and multiplayer.</div>
 
-        <div class="feature-pills">
-            <span class="pill gold">⚡ AUTO GAMBIT</span>
-            <span class="pill">MULTI-PV STOCKFISH</span>
-            <span class="pill">SAN + ARROWS</span>
+        <div class="status-row">
+            <span class="status-dot" id="statusDot"></span>
+            <span id="statusText">Loading helper...</span>
         </div>
 
-        <div class="status-badge loading" id="statusBadge">STATUS: LOADING HELPER...</div>
+        <div class="actions">
+            <button class="btn btn-primary" id="btnOnline">Play Online</button>
+            <button class="btn" id="btnComputer">Play vs Bots</button>
+            <button class="btn" id="btnHome">Chess.com Home</button>
+            <button class="btn btn-muted" id="btnLogin">Sign In (Email)</button>
+        </div>
 
-        <button class="btn btn-primary" id="btnOnline">PLAY LIVE CHESS</button>
-        <button class="btn" id="btnHome">CHESS.COM HOME</button>
-        <button class="btn" id="btnComputer">PLAY VS COMPUTER</button>
-        <button class="btn btn-sub" id="btnLogin">LOGIN ACCOUNT (EMAIL)</button>
-
-        <div class="hint">Auto-Gambit is active by default and picks sound match gambits automatically for White &amp; Black.</div>
+        <div class="note">Arrows and human move prediction are enabled automatically in every match.</div>
     </div>
 
     <script src="cordova.js"></script>
     <script src="Helper.js"></script>
     <script>
-        let helperCode = "";
+        let helperCode = '';
+        let activeRef = null;
+        let openingInProgress = false;
 
         function markReady() {
-            const badge = document.getElementById('statusBadge');
-            if (badge) {
-                badge.innerText = "STATUS: HELPER READY";
-                badge.classList.remove('loading');
-            }
+            const dot = document.getElementById('statusDot');
+            const text = document.getElementById('statusText');
+            if (dot) dot.classList.add('ready');
+            if (text) text.textContent = 'Helper ready';
         }
 
         function buildHelperPayload() {
-            if (typeof window.initNeonChessHelper === 'function') {
-                return "try { (" + window.initNeonChessHelper.toString() + ")(); } catch (e) { console.error('NeonHUD error:', e); }";
+            const fn = window.initChessHelper || window.initNeonChessHelper;
+            if (typeof fn === 'function') {
+                return 'try { (' + fn.toString() + ')(); } catch (e) { console.error("ChessHelper error:", e); }';
             }
-            return "";
+            return '';
+        }
+
+        function loadTextFile(path) {
+            return fetch(path)
+                .then((r) => {
+                    if (!r.ok) throw new Error('HTTP ' + r.status);
+                    return r.text();
+                })
+                .catch(() => new Promise((resolve) => {
+                    try {
+                        const xhr = new XMLHttpRequest();
+                        xhr.open('GET', path, true);
+                        xhr.onload = function () {
+                            resolve((xhr.status === 200 || xhr.status === 0) ? (xhr.responseText || '') : '');
+                        };
+                        xhr.onerror = function () { resolve(''); };
+                        xhr.send();
+                    } catch (e) {
+                        resolve('');
+                    }
+                }));
         }
 
         function loadHelperScript() {
-            return new Promise((resolve) => {
-                // 1. Immediate synchronous payload from loaded Helper.js script tag
-                const inlinePayload = buildHelperPayload();
-                if (inlinePayload) {
-                    helperCode = inlinePayload;
+            const inlinePayload = buildHelperPayload();
+            if (inlinePayload) {
+                helperCode = inlinePayload;
+                markReady();
+                return Promise.resolve(helperCode);
+            }
+            return loadTextFile('Helper.js').then((code) => {
+                if (code && code.includes('initChessHelper')) {
+                    helperCode = code + '\ntry { if (typeof initChessHelper === "function") initChessHelper(); } catch (e) {}';
                     markReady();
-                    resolve(helperCode);
-                    return;
                 }
-
-                // 2. Fallback via fetch / XHR (handles both Helper.js and helper.js)
-                const tryFetch = (path) => fetch(path).then(r => {
-                    if (!r.ok) throw new Error("HTTP " + r.status);
-                    return r.text();
-                });
-
-                tryFetch('Helper.js')
-                    .catch(() => tryFetch('helper.js'))
-                    .then(code => {
-                        if (code && code.includes('neon-hud-panel')) {
-                            helperCode = code + "\ntry { if (typeof initNeonChessHelper === 'function') initNeonChessHelper(); } catch (e) {}";
-                            markReady();
-                        }
-                        resolve(helperCode);
-                    })
-                    .catch(() => {
-                        const xhr = new XMLHttpRequest();
-                        xhr.open('GET', 'Helper.js', true);
-                        xhr.onload = function () {
-                            if (xhr.responseText && xhr.responseText.includes('neon-hud-panel')) {
-                                helperCode = xhr.responseText + "\ntry { if (typeof initNeonChessHelper === 'function') initNeonChessHelper(); } catch (e) {}";
-                                markReady();
-                            }
-                            resolve(helperCode);
-                        };
-                        xhr.onerror = () => resolve(helperCode);
-                        xhr.send();
-                    });
+                return helperCode;
             });
         }
 
         loadHelperScript();
+        document.addEventListener('deviceready', loadHelperScript, false);
 
-        document.addEventListener('deviceready', function () {
-            loadHelperScript();
-        }, false);
-
-        document.getElementById('btnOnline').addEventListener('click', function () {
-            openChess('https://www.chess.com/play/online');
-        });
-        document.getElementById('btnHome').addEventListener('click', function () {
-            openChess('https://www.chess.com/home');
-        });
-        document.getElementById('btnComputer').addEventListener('click', function () {
-            openChess('https://www.chess.com/play/computer');
-        });
-        document.getElementById('btnLogin').addEventListener('click', function () {
-            openChess('https://www.chess.com/login');
-        });
+        document.getElementById('btnOnline').addEventListener('click', () => openChess('https://www.chess.com/play/online'));
+        document.getElementById('btnComputer').addEventListener('click', () => openChess('https://www.chess.com/play/computer'));
+        document.getElementById('btnHome').addEventListener('click', () => openChess('https://www.chess.com/home'));
+        document.getElementById('btnLogin').addEventListener('click', () => openChess('https://www.chess.com/login'));
 
         async function openChess(targetUrl) {
-            if (!helperCode) {
-                await loadHelperScript();
-            }
-
-            if (!window.cordova || !cordova.InAppBrowser) {
-                window.location.href = targetUrl;
-                return;
-            }
-
-            const options = [
-                'location=no',
-                'zoom=no',
-                'hardwareback=yes',
-                'clearcache=no',
-                'clearsessioncache=no',
-                'domstorage=yes',
-                'mediaPlaybackRequiresUserAction=no',
-                'shouldPauseOnSuspend=yes'
-            ].join(',');
-
-            const ref = cordova.InAppBrowser.open(targetUrl, '_blank', options);
-
-            const injectHUD = function () {
-                if (helperCode) {
-                    ref.executeScript({ code: helperCode });
+            if (openingInProgress) return;
+            openingInProgress = true;
+            try {
+                if (!helperCode) {
+                    await loadHelperScript();
                 }
-            };
 
-            ref.addEventListener('loadstop', injectHUD);
+                if (!window.cordova || !cordova.InAppBrowser) {
+                    window.location.href = targetUrl;
+                    return;
+                }
+
+                if (activeRef) {
+                    try { activeRef.close(); } catch (e) {}
+                    activeRef = null;
+                }
+
+                const options = [
+                    'location=no',
+                    'zoom=no',
+                    'hardwareback=yes',
+                    'clearcache=no',
+                    'clearsessioncache=no',
+                    'domstorage=yes',
+                    'mediaPlaybackRequiresUserAction=no',
+                    'shouldPauseOnSuspend=yes'
+                ].join(',');
+
+                const ref = cordova.InAppBrowser.open(targetUrl, '_blank', options);
+                activeRef = ref;
+
+                const onLoadStop = function () {
+                    if (!helperCode || activeRef !== ref) return;
+                    // Avoid re-injecting the full bundle on SPA navigations if already active
+                    ref.executeScript({ code: 'Boolean(window.__chessHelperActive)' }, function (result) {
+                        if (activeRef !== ref) return;
+                        if (result && result[0]) {
+                            ref.executeScript({ code: 'window.__chessEnsureHUD && window.__chessEnsureHUD();' });
+                        } else {
+                            ref.executeScript({ code: helperCode });
+                        }
+                    });
+                };
+
+                const onMessage = function (event) {
+                    if (activeRef !== ref) return;
+                    const data = event && event.data;
+                    if (!data || data.type !== 'REQUEST_STOCKFISH') return;
+                    // Read bundled stockfish.js lazily only on first-run IndexedDB miss, then release memory
+                    loadTextFile('stockfish.js').then((src) => {
+                        if (activeRef !== ref) return;
+                        if (src && src.length > 10000) {
+                            ref.executeScript({
+                                code: 'window.__receiveStockfishSource && window.__receiveStockfishSource(' + JSON.stringify(src) + ');'
+                            });
+                        } else {
+                            ref.executeScript({
+                                code: 'window.__receiveStockfishSource && window.__receiveStockfishSource("");'
+                            });
+                        }
+                    });
+                };
+
+                const onExit = function () {
+                    try { ref.removeEventListener('loadstop', onLoadStop); } catch (e) {}
+                    try { ref.removeEventListener('message', onMessage); } catch (e) {}
+                    try { ref.removeEventListener('exit', onExit); } catch (e) {}
+                    if (activeRef === ref) activeRef = null;
+                };
+
+                ref.addEventListener('loadstop', onLoadStop);
+                ref.addEventListener('message', onMessage);
+                ref.addEventListener('exit', onExit);
+            } finally {
+                setTimeout(() => { openingInProgress = false; }, 350);
+            }
         }
     </script>
 </body>

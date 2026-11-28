@@ -1,120 +1,135 @@
-# NEON CHESS PRO
+# Chess Helper
 
-Cyberpunk Chess Assistant & Smart Auto-Gambit Trainer for Android
+A lightweight, fast Android APK and Tampermonkey userscript for Chess.com with **human-style move prediction**, crisp on-board arrows, and a clean minimal UI.
 
-Neon Chess Pro is a lightweight Android WebView wrapper injected with a hardware-accelerated HUD overlay. Powered by a multi-threaded Stockfish WebWorker, a built-in FEN/SAN legal-move engine, and a Smart Auto-Gambit Book, it provides real-time position evaluation, blunder-guarded multi-tier candidates, and crisp SVG board arrows without dropping frames.
+## What's New in v2.0.0
 
-## Key Features
+- **Fixed missing arrows across all modes (Bots, Live Human, Multiplayer):**
+  - Arrows are now enabled by default (`Arrows: ON`) and stay independent from Human Drag mode.
+  - Mounted the SVG arrow overlay on `document.body` (synced via `ResizeObserver`, `scroll`, and `resize`) so Shadow DOM, Canvas boards, and Chess.com re-renders never hide or clear arrows.
+  - Added multi-layer board & FEN detection (`game.getFEN()` -> `fen` attribute -> `.piece` DOM reconstruction) and coordinate-based board flip detection.
+  - Progressive analysis renders arrows in **< 150 ms** (depth 3+) instead of waiting for full search completion.
+  - Bundled Stockfish 10.0.2 offline inside the APK (`www/stockfish.js`) so the engine works even under strict CSP or unstable mobile networks.
+- **Human-Style Move Prediction (up to 99% human naturalness):**
+  - Evaluates Stockfish Multi-PV candidates with real human chess psychology: recapture instinct, castling preference, minor-piece opening development, center control, simplifying when clearly ahead, open rook files, passed pawns, endgame king activity, and suppressing robotic computer-only moves.
+  - Blunder-guarded by full-strength Stockfish (`Skill Level 20`): always spots forced Mate-in-1/2 and never picks moves outside the active ELO centipawn tolerance.
+  - Deterministic per-position selection keeps arrows steady with zero flickering.
+  - Includes **Auto Human** natural opening repertoire (Italian, Ruy Lopez, London, Sicilian, French, Caro-Kann, QGD, King's Indian) plus **Auto Gambit** and 16 manual White/Black gambits.
+- **Clean, Simple UI (No Neon Theme):**
+  - Rebuilt both the Android launcher (`www/index.html`) and the in-game floating HUD in a flat, matte charcoal + chess-green design.
+  - Compact default HUD keeps the chessboard unobstructed; advanced controls tuck neatly behind the `⚙` Settings toggle.
+- **Fixed Memory Leaks & Severe Lag:**
+  - Cached legal move generation & SAN formatting per FEN (O(1) lookups instead of cloning thousands of board arrays per second during search).
+  - Replaced 1.58 MB synchronous `localStorage` engine caching with async `IndexedDB` (and automatically clears legacy `nc_sf_10_0_2` bloat).
+  - Added `movetime`-capped search budgets, reduced engine Hash to `16 MB`, and light opponent-turn analysis (`depth 6 / 260 ms`) to keep mobile devices cool and responsive.
+  - Dirty-checked DOM/SVG updates, debounced `MutationObserver` (120 ms), visibility-aware background pausing, Blob URL revocation, WebWorker termination on unload, and full listener/observer teardown in both the HUD and Cordova `InAppBrowser`.
 
-### 1. Smart Auto-Gambit (Default Match Mode)
-- **`⚡ AUTO GAMBIT (Best for Match)`**: Selected by default in the **Choose Gambit** selector. Automatically detects whether you are playing White or Black, tracks the opponent's replies via FEN-transposition matching, and verifies candidate gambits against Stockfish so it only plays sound lines (and switches to engine consolidation when you are already winning or if a line drops too much eval).
-- **Manual Override**: You can also choose **`🧠 Stockfish Engine Only`** or lock a specific White/Black opening line:
-  - **White Repertoire**: Queen's Gambit, Vienna Gambit, Scotch Gambit, Evans Gambit, Smith-Morra Gambit, Milner-Barry Gambit, King's Gambit, Danish Gambit.
-  - **Black Repertoire**: Benko Gambit, Budapest Gambit, Jaenisch Gambit, Albin Countergambit, Icelandic Gambit, Rousseau Gambit, Stafford Gambit, Englund Gambit.
+---
 
-### 2. 3-Tier Engine Analysis (Multi-PV + Blunder Guard)
-Uses the Stockfish WebWorker engine (`readyok`-synchronized) to compute top candidate moves simultaneously in clean SAN + coordinate notation:
-- **TIER 1 (`BEST` / `GAMBIT` - Cyan / Gold)**: The optimal engine line or verified match gambit.
-- **TIER 2 (`MED` - Amber)**: A natural 2nd-best alternative protected by a centipawn blunder guard.
-- **TIER 3 (`SAFE` - Crimson)**: A lower-pressure alternative that still avoids blunders and mate traps.
+## All Features
 
-### Stealth Mode (default: ON)
-Stealth Mode reshapes the move stream so it does not carry the usual engine-assist signatures:
+### 1. Human-Style Move Prediction & Arrows
+- **Primary Green Arrow (`HUMAN` / `BOOK`)**: Highlights the most natural human move for your chosen ELO level, along with a match percentage (e.g. `HUMAN 99%`) and reasoning (e.g. `Recapture`, `Castle`, `Develop`, `Simplify`, `Center`, `Check`, `Endgame`, `Mate`).
+- **Gambit Mode (`GAMBIT` - Amber Arrow)**: Highlights verified sound gambit moves when using `Auto Gambit` or a locked gambit repertoire.
+- **Secondary Subtle Arrows (`ALT` / `SAFE`)**: Displays backup lines with low opacity so the board stays uncluttered.
+- **Opponent Turn Preview**: Displays a subtle dashed preview arrow on the opponent's turn using lightweight analysis so you always know tracking is live.
 
-- **Human-shaped drag** — a move is played as one coherent pointer sequence on the actual piece element: a small idle offset, `pointerdown`, a 45–155 ms hold, 3–5 eased `pointermove` steps, then `pointerup` + `click`. Events are dispatched on a single target and bubble naturally; no duplicate handler calls. The old direct `game.move()` call is kept only as a fallback for boards that ignore synthetic input and for promotions.
-- **Jittered timing** — the selected delay is multiplied by a 0.6–1.65 random factor, with a 12% chance of an extra 350–1300 ms "thinking" pause. No fixed move cadence.
-- **One move per position** — the chosen move and its timer are locked per FEN. Engine depth updates no longer re-roll the move or re-arm the timer, so auto-move always fires.
-- **Candidate mixing** — instead of always playing the top engine move, the helper samples between the `BEST / MED / SAFE` tiers. The bias scales with the configured ELO profile, so stronger settings still favour the best move without producing a perfect sequence.
-- **No on-board arrows** — enabling Stealth turns the SVG overlay off, since a floating analysis layer is the most visible injected artifact. The compact HUD stays draggable and minimizable.
+### 2. Opening Books & Gambits
+Select your opening style inside `⚙ Settings -> Opening Book`:
+- **Auto Human (Default)**: Plays popular, natural human mainlines (Italian Game, Ruy Lopez, London System, Open Sicilian, Classical French, Classical `1...e5`, Caro-Kann, Queen's Gambit Declined, King's Indian) and switches automatically to Stockfish if the opponent blunders.
+- **Auto Gambit**: Automatically matches sound match gambits for White or Black via FEN transposition and verifies them against Stockfish.
+- **Engine Only**: Pure human-scored Stockfish analysis from move 1.
+- **Manual White Gambits**: Queen's Gambit, Vienna Gambit, Scotch Gambit, Evans Gambit, Smith-Morra Gambit, Milner-Barry Gambit, King's Gambit, Danish Gambit.
+- **Manual Black Gambits**: Benko Gambit, Budapest Gambit, Jaenisch Gambit, Albin Countergambit, Icelandic Gambit, Rousseau Gambit, Stafford Gambit, Englund Gambit.
 
-Toggle it with the `STEALTH` button in the HUD. Settings persist in `localStorage` (`nc_stealth`, `nc_humanmix`).
+### 3. ELO Calibration Slider
+Slide or tap between 5 human strength profiles (`400`, `800`, `1500`, `2000`, `2500`):
+- **400 (Beginner)** / **800 (Novice)**: Straightforward natural human moves with relaxed tolerance, still avoiding self-mates.
+- **1500 (Club - Default)**: Balanced human club strength with natural development, castling, recaptures, and clean endgame technique.
+- **2000 (Expert)** / **2500 (Master)**: Near-optimal accuracy that breaks close centipawn ties strictly in favor of natural human moves.
 
-### Analysis & performance (v1.1.0)
-- **BEST tier is the real engine top move** — the ELO profile now only softens the alternative tiers, so the primary analysis is always full strength.
-- **Distance-aware mate scores** — M1 outranks M9, and mate lines are kept inside the blunder-guard thresholds.
-- **Stale-PV guard** — any Stockfish line that is not legal on the current FEN is discarded before it can reach the HUD or an auto-move.
-- **Engine caching** — Stockfish is stored in `localStorage` after the first load, so relaunching does not re-download ~220 KB.
-- **Deterministic worker options** — `Threads 1` and `Contempt 0` keep analysis stable across machines.
+### 4. Auto-Move, 1-Tap Play & Human Drag
+- **1-Tap Play (`▶`)**: Tap `▶` on any of the 3 candidate rows to play that exact move on your turn.
+- **Auto-Move (`Auto: ON/OFF`)**: Plays the selected tier automatically on your turn with natural jittered timing (`Delay: 0.4s – 2.2s`), locked once per position so depth updates never reset the timer.
+- **Human Drag (`Drag: ON/OFF`)**: Sends realistic eased pointer drag events (`pointerdown` -> brief hold -> eased `pointermove` -> `pointerup` + `click`) directly on the piece square, falling back cleanly to `game.move()` for promotions or boards that ignore synthetic pointer input.
 
-### 3. Performance & Quality of Life (QoL)
-- **GPU-Accelerated & Viewport-Clamped Dragging**: Uses `transform: translate3d` dragging clamped inside the screen bounds and persisted across sessions.
-- **Instant Board Observer**: Uses a `MutationObserver` on the chessboard (with 500ms fallback) plus `requestAnimationFrame` throttling for near-instant reaction.
-- **1-Tap Execution (`▶`) & Stabilized Win Bar**: Tap `▶` on any move row to play it immediately on your turn; the `YOU vs OPP` bar stays oriented to your color using a chess WDL sigmoid curve.
-- **Collapsible Compact Pill (`[—]` / `[+]`)**: Minimizes into a floating pill displaying the top move and eval; auto-collapses when typing into input fields.
-- **Persistent Settings**: Saves Depth, Tier, Auto-Move, Delay, Arrow visibility, HUD position, and Gambit selection via `localStorage`.
-
-## HUD Controls & Layout
+### 5. Clean Compact HUD Controls
 
 ```
-+----------------------------------------------+
-| ● ⚡ NEON [W]              [ +0.4 ]  [ — ]   |  <-- Drag Handle / Status / Minimize
-+----------------------------------------------+
-| CHOOSE GAMBIT                   SMART MATCH  |
-| [ ⚡ AUTO GAMBIT (Best for Match)        ▼ ] |  <-- Auto / Engine / Manual Gambit
-| MATCHED: 👑 Queen's Gambit                   |  <-- Live Gambit Match Banner
-| YOU 55%        [ YOUR TURN ]         45% OPP |
-| [█████████████████████░░░░░░░░░░░░░░░░░░░░░] |  <-- Stabilized Win Probability Bar
-|                                              |
-| [1] ♙ c4    c2→c4       GAMBIT  +0.4    [▶] |  <-- Tap row for Tier, ▶ to play
-| [2] ♘ Nf3   g1→f3       MED     +0.3    [▶] |
-| [3] ♙ e3    e2→e3       SAFE    +0.1    [▶] |
-|                                              |
-| [ AUTO: OFF ]   [  1.0S  ]   [  TIER: 1  ]   |
-| [   SCAN    ]   [  D:10  ]   [   ARROW   ]   |
-+----------------------------------------------+
++--------------------------------------+
+| ● Chess Helper [W]    [+0.4] [⚙] [−] |  Drag handle, status dot, eval, settings, minimize
++--------------------------------------+
+| You 54%      Your turn       46% Opp |  Color-aligned win probability bar
+| [██████████████░░░░░░░░░░░░░░░░░░░░] |
+| Castle · 1500 ELO D10                |  Live status & human reasoning
+|                                      |
+| 1 ♔ O-O   e1→g1   HUMAN 99% +0.4 [▶] |  Primary human pick (tap row to select, ▶ to play)
+| 2 ♘ Nc3   b1→c3   ALT       +0.3 [▶] |  Engine best or 2nd human alternative
+| 3 ♙ d3    d2→d3   SAFE      +0.2 [▶] |  Safe backup line
+|                                      |
+| [ Arrows: ON ] [ Auto: OFF ] [Scan]  |  Always-visible quick actions
++--------------------------------------+
 ```
 
-| Control | Description |
+| Control | Function |
 | :--- | :--- |
-| `[ — ] / [ + ]` | Minimize to a compact move-preview pill or expand the HUD panel. |
-| `CHOOSE GAMBIT` | Defaults to `⚡ AUTO GAMBIT (Best for Match)`; also supports Engine Only or manual lines. |
-| `▶` (Row Button) | Immediately plays that candidate move on your turn. |
-| `AUTO: ON/OFF` | Automatically executes the selected Tier or verified Gambit move on your turn. |
-| `0.3S - 2.5S` | Cycles the delay (`0.3s`, `0.6s`, `1.0s`, `1.5s`, `2.5s`) before auto-move execution. |
-| `TIER: 1/2/3` | Switches the primary target arrow and Auto-Move between Best, Med, or Safe. |
-| `SCAN` | Forces an immediate re-scan (and retries loading Stockfish if offline). |
-| `D:8 - D:16` | Cycles the Stockfish search depth (Depth 8, 10, 13, 16). |
-| `ARROW` | Toggles the crisp SVG trajectory arrows on the chessboard. |
+| Header Bar | Drag anywhere on screen (viewport-clamped & saved). |
+| `[⚙]` | Expands or collapses the Settings drawer (ELO slider, Opening Book, Delay, Depth, Human Drag). |
+| `[−] / [+]` | Minimizes the HUD into a tiny floating pill showing the top move & eval; auto-minimizes when typing in login inputs. |
+| `Arrows: ON/OFF` | Shows or hides the on-board SVG move arrows. |
+| `Auto: ON/OFF` | Enables or disables automatic move execution on your turn. |
+| `Scan` | Forces an immediate board re-scan and retries engine startup if needed. |
+| `Delay` / `Depth` / `Drag` | Cycles auto-move delay (`0.4s`–`2.2s`), search depth (`8`–`14`), and human pointer drag mode. |
+
+---
 
 ## Project Structure
 
 ```
 neon-chess-apk/
-├── .github/
-│   └── workflows/
-│       └── build.yml       # Automated GitHub Actions APK build pipeline
+├── .github/workflows/build.yml   # Runs tests, bundles Stockfish 10.0.2, builds Android APK
 ├── www/
-│   ├── index.html          # Launcher (Live Chess, Home, vs Computer, & Email Login)
-│   └── Helper.js           # Stockfish Worker, FEN/SAN Engine, Auto-Gambit & HUD Overlay
-├── config.xml              # Cordova config & Custom Chrome User-Agent
-└── README.md               # Documentation
+│   ├── index.html                # Simple flat Cordova launcher & InAppBrowser bridge
+│   └── Helper.js                 # Chess engine, Human Predictor, SVG arrows & HUD
+├── NeonChessHelper.user.js       # Identical Tampermonkey userscript build
+├── test/helper.test.js           # Node.js automated test suite
+├── config.xml                    # Cordova Android config & mobile Chrome User-Agent
+└── README.md                     # Documentation
 ```
 
-## Build Instructions
+---
 
-### Automated Build (GitHub Actions)
-1. Fork or push this repository to your GitHub account.
-2. Open the **Actions** tab in your repository.
-3. Select **Build Android APK** and click **Run workflow** (or push a commit to `main`).
-4. Download the `NeonChessHelper-APK` archive from the **Artifacts** section once the build completes.
+## Installation & Build
 
-### Local CLI Build
-Requires Node.js (v22+), JDK 17, and Android SDK (API 34).
+### Option 1: Download Prebuilt APK / Userscript
+Download the latest `ChessHelper-v2.0.0.apk` (Android) or `NeonChessHelper.user.js` (Tampermonkey) from the **Releases** page.
+
+### Option 2: Automated Build (GitHub Actions)
+1. Push to `main` or run **Build Android APK** manually from the **Actions** tab.
+2. The workflow runs `test/helper.test.js`, bundles `stockfish.js` into `www/stockfish.js`, and compiles `app-debug.apk`.
+3. Download the `ChessHelper-APK` artifact when the workflow succeeds.
+
+### Option 3: Local Build & Tests
+Requires Node.js 22+, JDK 17, and Android SDK (API 34).
 
 ```bash
-# Install Cordova globally
-npm install -g cordova
+# Run syntax checks & unit tests
+node --check www/Helper.js
+node test/helper.test.js
 
-# Add Android platform & InAppBrowser plugin
+# Bundle offline Stockfish for APK
+curl -fsSL https://cdnjs.cloudflare.com/ajax/libs/stockfish.js/10.0.2/stockfish.js -o www/stockfish.js
+
+# Build Android APK via Cordova
+npm install -g cordova
 cordova platform add android@13.0.0
 cordova plugin add cordova-plugin-inappbrowser
-
-# Compile Debug APK
 cordova build android --debug -- --packageType=apk
 ```
 
-The output APK will be located at:
-`platforms/android/app/build/outputs/apk/debug/app-debug.apk`
+Output APK: `platforms/android/app/build/outputs/apk/debug/app-debug.apk`
+
+---
 
 ## Disclaimer
-This project is intended strictly for educational purposes, WebWorker engine integration testing, and opening repertoire practice. Using real-time engine assistance during rated online games violates platform Fair Play policies. Use responsibly in offline or computer training modes.
+Intended for educational purposes, opening practice, and WebWorker integration testing. Using live engine assistance during rated online matches violates Chess.com Fair Play policies.

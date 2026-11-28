@@ -17,6 +17,21 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Syntax Check & Unit Tests
+        run: |
+          node --check www/Helper.js
+          node --check NeonChessHelper.user.js
+          diff -q www/Helper.js NeonChessHelper.user.js
+          node test/helper.test.js
+
+      - name: Bundle Offline Stockfish 10.0.2 into APK www/
+        run: |
+          curl -fsSL https://cdnjs.cloudflare.com/ajax/libs/stockfish.js/10.0.2/stockfish.js -o www/stockfish.js \
+            || curl -fsSL https://cdn.jsdelivr.net/npm/stockfish.js@10.0.2/stockfish.js -o www/stockfish.js
+          SIZE=$(wc -c < www/stockfish.js)
+          echo "Bundled stockfish.js size: ${SIZE} bytes"
+          test "$SIZE" -gt 500000
+
       - name: Setup Java JDK 17
         uses: actions/setup-java@v5
         with:
@@ -41,5 +56,5 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NeonChessHelper-APK
+          name: ChessHelper-APK
           path: platforms/android/app/build/outputs/apk/debug/app-debug.apk
