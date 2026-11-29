@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chess Helper (Human Move Prediction & Clean HUD)
 // @namespace    https://github.com/Selecezz/neon-chess-apk
-// @version      2.0.0
+// @version      2.0.1
 // @description  Fast, lag-free Chess.com move arrows with human-style move prediction, ELO calibration, and clean minimal UI
 // @author       Selecezz
 // @match        https://www.chess.com/*
@@ -14,7 +14,7 @@
 // ==/UserScript==
 
 /**
- * Chess Helper v2.0.0
+ * Chess Helper v2.0.1
  * - Works reliably across vs Bots, Live Human, and Multiplayer boards
  * - Human-style move prediction (recaptures, castling, development, simplification, blunder guard)
  * - Clean minimal flat UI (no neon theme)
@@ -888,11 +888,18 @@ function initChessHelper(options) {
     let workerBlobUrl = null;
     let blobRevokeTimer = null;
     let engineState = 'loading';
-    let awaitingReady = 0;
+    let engineInitInFlight = false;
+    let engineReady = false;
+    let engineSearching = false;
+    let stopSent = false;
     let pendingSearch = null;
+    let pendingNewGame = false;
+    let pendingMultiPv = null;
     let activeSearchFen = '';
     let ignoringOutput = false;
     let searchWatchdogTimer = null;
+    let engineRecoveryTimer = null;
+    let engineRetryCount = 0;
     let lastProgressiveEvalMs = 0;
 
     let lastFen = '';
@@ -1068,7 +1075,7 @@ function initChessHelper(options) {
         return isBoardFlipped(board) ? 'b' : 'w';
     }
 
-    function extractFenFromDom(board, game) {
+    function readBoardPlacementFromDom(board) {
         const pieceEls = queryBoardPieces(board);
         if (!pieceEls || pieceEls.length < 2) return null;
 
@@ -1077,8 +1084,9 @@ function initChessHelper(options) {
         let hasBK = false;
 
         for (let i = 0; i < pieceEls.length; i++) {
-            const cls = pieceEls[i].className;
-            if (typeof cls !== 'string') continue;
+            const cls = (pieceEls[i].getAttribute && pieceEls[i].getAttribute('class')) ||
+                (typeof pieceEls[i].className === 'string' ? pieceEls[i].className : '');
+            if (!cls) continue;
             const pMatch = cls.match(/(?:^|\s)([wb])([pnbrqk])(?:\s|$)/i);
             const sMatch = cls.match(/(?:^|\s)square-([1-8])([1-8])(?:\s|$)/);
             if (!pMatch || !sMatch) continue;
@@ -1093,8 +1101,31 @@ function initChessHelper(options) {
         if (!hasWK || !hasBK) return null;
 
         const placement = serializeState({ board: grid, turn: 'w', castling: '-', ep: '-', halfMove: 0, fullMove: 1 }).split(' ')[0];
+        return { grid, placement };
+    }
 
-        // Infer turn using best available signal: game API -> DOM diff -> highlight square -> move list
+    function readMaxMoveListPly() {
+        const doc = getHostDocument();
+        if (!doc || !doc.querySelectorAll) return 0;
+        const plies = doc.querySelectorAll('[data-ply], .main-line-ply');
+        if (!plies || plies.length === 0) return 0;
+        let maxPly = 0;
+        for (let i = 0; i < plies.length; i++) {
+            const raw = plies[i].getAttribute && plies[i].getAttribute('data-ply');
+            const n = raw ? parseInt(raw, 10) : NaN;
+            if (Number.isFinite(n) && n > maxPly) maxPly = n;
+        }
+        return maxPly > 0 ? maxPly : plies.length;
+    }
+
+    function extractFenFromDom(board, game, commit = false, preRead = null) {
+        const snap = preRead || readBoardPlacementFromDom(board);
+        if (!snap) return null;
+        const { grid, placement } = snap;
+        const startPlacement = START_FEN.split(' ')[0];
+        const maxPly = readMaxMoveListPly();
+
+        // Infer turn: game API -> unchanged board keeps turn -> DOM diff -> highlight -> move list
         let turn = '';
         try {
             if (game && typeof game.getTurn === 'function') {
@@ -1103,6 +1134,10 @@ function initChessHelper(options) {
                 else if (t === 2 || t === 'b') turn = 'b';
             }
         } catch (e) {}
+
+        if (!turn && lastDomBoardKey && lastDomBoardKey === placement) {
+            turn = lastDomTurn;
+        }
 
         if (!turn && lastDomBoardKey && lastDomBoardKey !== placement) {
             const prevState = parseFen(`${lastDomBoardKey} ${lastDomTurn} - - 0 1`);
@@ -1128,8 +1163,10 @@ function initChessHelper(options) {
             const root = board.shadowRoot || board;
             if (root && root.querySelectorAll) {
                 const highlights = root.querySelectorAll('.highlight');
-                for (let i = 0; i < highlights.length; i++) {
-                    const hm = (highlights[i].className || '').match(/(?:^|\s)square-([1-8])([1-8])(?:\s|$)/);
+                for (let i = highlights.length - 1; i >= 0; i--) {
+                    const cls = (highlights[i].getAttribute && highlights[i].getAttribute('class')) ||
+                        (typeof highlights[i].className === 'string' ? highlights[i].className : '');
+                    const hm = cls.match(/(?:^|\s)square-([1-8])([1-8])(?:\s|$)/);
                     if (!hm) continue;
                     const p = grid[8 - parseInt(hm[2], 10)][parseInt(hm[1], 10) - 1];
                     if (p) {
@@ -1140,26 +1177,31 @@ function initChessHelper(options) {
             }
         }
 
-        if (!turn) {
-            const doc = getHostDocument();
-            if (doc && doc.querySelectorAll) {
-                const plies = doc.querySelectorAll('[data-ply], .main-line-ply');
-                if (plies.length > 0) {
-                    turn = plies.length % 2 === 0 ? 'w' : 'b';
-                }
-            }
+        if (!turn && maxPly > 0) {
+            turn = maxPly % 2 === 0 ? 'w' : 'b';
         }
 
         if (!turn) {
-            turn = placement === START_FEN.split(' ')[0] ? 'w' : lastDomTurn;
+            turn = placement === startPlacement ? 'w' : lastDomTurn;
         }
 
-        if (placement !== lastDomBoardKey) {
-            if (placement === START_FEN.split(' ')[0]) {
-                lastDomFullMove = 1;
-            } else if (lastDomTurn === 'b' && turn === 'w') {
-                lastDomFullMove++;
-            }
+        // The side NOT to move can never legally be in check; self-correct turn before feeding Stockfish
+        const oppTurn = turn === 'w' ? 'b' : 'w';
+        if (isKingInCheck(grid, oppTurn) && !isKingInCheck(grid, turn)) {
+            turn = oppTurn;
+        }
+
+        let nextFullMove = lastDomFullMove;
+        if (placement === startPlacement) {
+            nextFullMove = 1;
+        } else if (maxPly > 0) {
+            nextFullMove = Math.floor(maxPly / 2) + 1;
+        } else if (placement !== lastDomBoardKey && lastDomTurn === 'b' && turn === 'w') {
+            nextFullMove = lastDomFullMove + 1;
+        }
+
+        if (commit && (placement !== lastDomBoardKey || turn !== lastDomTurn)) {
+            lastDomFullMove = nextFullMove;
             lastDomBoardKey = placement;
             lastDomTurn = turn;
         }
@@ -1175,12 +1217,13 @@ function initChessHelper(options) {
         }
         if (!castling) castling = '-';
 
-        return `${placement} ${turn} ${castling} - 0 ${lastDomFullMove}`;
+        return `${placement} ${turn} ${castling} - 0 ${nextFullMove}`;
     }
 
-    function getBoardFen(board) {
+    function getBoardFen(board, commit = false) {
         if (!board) return null;
         const game = getBoardGame(board);
+        let attrOrPropFen = '';
         try {
             if (game) {
                 if (typeof game.getFEN === 'function') {
@@ -1194,13 +1237,22 @@ function initChessHelper(options) {
             }
             if (typeof board.getAttribute === 'function') {
                 const attrFen = board.getAttribute('fen');
-                if (attrFen && attrFen.includes('/')) return attrFen;
+                if (attrFen && attrFen.includes('/')) attrOrPropFen = attrFen;
             }
-            const raw = board.wrappedJSObject || board;
-            if (raw && typeof raw.fen === 'string' && raw.fen.includes('/')) return raw.fen;
+            if (!attrOrPropFen) {
+                const raw = board.wrappedJSObject || board;
+                if (raw && typeof raw.fen === 'string' && raw.fen.includes('/')) attrOrPropFen = raw.fen;
+            }
         } catch (e) {}
 
-        return extractFenFromDom(board, game);
+        const domSnap = readBoardPlacementFromDom(board);
+        if (attrOrPropFen) {
+            const attrPlacement = attrOrPropFen.trim().split(/\s+/)[0];
+            // Ignore static initial fen attributes once live DOM pieces have moved away from them
+            if (!domSnap || domSnap.placement === attrPlacement) return attrOrPropFen;
+        }
+
+        return extractFenFromDom(board, game, commit, domSnap);
     }
 
     function checkIsGameOver(board, fen) {
@@ -1653,10 +1705,22 @@ function initChessHelper(options) {
     }
 
     // --- 7. ASYNC INDEXEDDB + OFFLINE BUNDLE + CDN STOCKFISH LOADER ---
+    function isValidStockfishSource(src) {
+        return typeof src === 'string' && src.length > 100000 && src.includes('uci_command');
+    }
+
     function openEngineDb() {
         return new Promise((resolve) => {
+            let settled = false;
+            const done = (val) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                resolve(val);
+            };
+            const timer = setTimeout(() => done(null), 1500);
             try {
-                if (typeof indexedDB === 'undefined') return resolve(null);
+                if (typeof indexedDB === 'undefined') return done(null);
                 const req = indexedDB.open('chess_helper_cache_v2', 1);
                 req.onupgradeneeded = () => {
                     const db = req.result;
@@ -1664,10 +1728,11 @@ function initChessHelper(options) {
                         db.createObjectStore('assets');
                     }
                 };
-                req.onsuccess = () => resolve(req.result);
-                req.onerror = () => resolve(null);
+                req.onsuccess = () => done(req.result);
+                req.onerror = () => done(null);
+                req.onblocked = () => done(null);
             } catch (e) {
-                resolve(null);
+                done(null);
             }
         });
     }
@@ -1679,7 +1744,10 @@ function initChessHelper(options) {
             try {
                 const tx = db.transaction('assets', 'readonly');
                 const req = tx.objectStore('assets').get('sf_10_0_2');
-                req.onsuccess = () => { db.close(); resolve(typeof req.result === 'string' ? req.result : ''); };
+                req.onsuccess = () => {
+                    db.close();
+                    resolve(isValidStockfishSource(req.result) ? req.result : '');
+                };
                 req.onerror = () => { db.close(); resolve(''); };
             } catch (e) {
                 try { db.close(); } catch (_) {}
@@ -1689,7 +1757,7 @@ function initChessHelper(options) {
     }
 
     async function writeCachedEngine(src) {
-        if (!src || src.length < 10000) return;
+        if (!isValidStockfishSource(src)) return;
         const db = await openEngineDb();
         if (!db) return;
         return new Promise((resolve) => {
@@ -1719,13 +1787,13 @@ function initChessHelper(options) {
                     delete window.__receiveStockfishSource;
                     resolve('');
                 }
-            }, 2500);
+            }, 4500);
             window.__receiveStockfishSource = function (src) {
                 if (settled) return;
                 settled = true;
                 clearTimeout(timer);
                 delete window.__receiveStockfishSource;
-                resolve(typeof src === 'string' ? src : '');
+                resolve(isValidStockfishSource(src) ? src : '');
             };
             try {
                 bridge.postMessage(JSON.stringify({ type: 'REQUEST_STOCKFISH' }));
@@ -1758,6 +1826,8 @@ function initChessHelper(options) {
     function terminateStockfish() {
         clearTimeout(searchWatchdogTimer);
         searchWatchdogTimer = null;
+        clearTimeout(engineRecoveryTimer);
+        engineRecoveryTimer = null;
         if (stockfish) {
             try { stockfish.onmessage = null; } catch (e) {}
             try { stockfish.onerror = null; } catch (e) {}
@@ -1765,203 +1835,335 @@ function initChessHelper(options) {
             stockfish = null;
         }
         revokeWorkerBlob();
-        awaitingReady = 0;
+        engineReady = false;
+        engineSearching = false;
+        stopSent = false;
         pendingSearch = null;
+        pendingNewGame = false;
+        pendingMultiPv = null;
         activeSearchFen = '';
         ignoringOutput = false;
     }
 
-    async function initStockfish() {
-        if (destroyed || opts.testMode) return;
-        setEngineStatus('loading');
-
-        let scriptText = await readCachedEngine();
-
-        // 1. Prefer offline APK bundled stockfish.js (immune to CSP & works offline)
-        if (!scriptText || scriptText.length < 10000) {
-            scriptText = await requestBundledStockfish();
-            if (scriptText && scriptText.length > 10000) {
-                writeCachedEngine(scriptText);
-            }
-        }
-
-        // 2. Fallback to CDN fetch / GM_xmlhttpRequest (for Tampermonkey / browser)
-        if (!scriptText || scriptText.length < 10000) {
-            const urls = [
-                'https://cdnjs.cloudflare.com/ajax/libs/stockfish.js/10.0.2/stockfish.js',
-                'https://cdn.jsdelivr.net/npm/stockfish.js@10.0.2/stockfish.js'
-            ];
-            for (let i = 0; i < urls.length; i++) {
-                try {
-                    const res = await fetch(urls[i]);
-                    if (res && res.ok) {
-                        const txt = await res.text();
-                        if (txt && txt.length > 10000) {
-                            scriptText = txt;
-                            break;
-                        }
-                    }
-                } catch (e) {}
-
-                if (!scriptText && typeof GM_xmlhttpRequest === 'function') {
-                    try {
-                        const txt = await new Promise((resolve) => {
-                            GM_xmlhttpRequest({
-                                method: 'GET',
-                                url: urls[i],
-                                onload: (r) => resolve(r && r.status === 200 ? r.responseText : ''),
-                                onerror: () => resolve('')
-                            });
-                        });
-                        if (txt && txt.length > 10000) {
-                            scriptText = txt;
-                            break;
-                        }
-                    } catch (e) {}
-                }
-            }
-            if (scriptText && scriptText.length > 10000) {
-                writeCachedEngine(scriptText);
-            }
-        }
-
+    function handleEngineFailure() {
         if (destroyed) return;
-        if (!scriptText || scriptText.length < 10000) {
-            setEngineStatus('error');
+        terminateStockfish();
+        setEngineStatus('error');
+        if (!opts.testMode && engineRetryCount < 3) {
+            engineRetryCount++;
+            engineRecoveryTimer = setTimeout(() => {
+                engineRecoveryTimer = null;
+                if (!destroyed && !stockfish) initStockfish();
+            }, 1200 * engineRetryCount);
+        }
+    }
+
+    function requestEngineStop() {
+        pendingSearch = null;
+        ignoringOutput = true;
+        if (!stockfish || !engineSearching || stopSent) return;
+        stopSent = true;
+        try { stockfish.postMessage('stop'); } catch (e) { handleEngineFailure(); return; }
+        clearTimeout(searchWatchdogTimer);
+        searchWatchdogTimer = setTimeout(() => {
+            if (stockfish && engineSearching) handleEngineFailure();
+        }, 2500);
+    }
+
+    function isLegalSearchFen(fen) {
+        const pos = getCachedPosition(fen);
+        if (!pos || pos.legalMoves.length === 0) return false;
+        const opp = pos.state.turn === 'w' ? 'b' : 'w';
+        return !isKingInCheck(pos.state.board, opp);
+    }
+
+    function launchPendingSearch() {
+        if (!stockfish || !engineReady || engineSearching || !pendingSearch || document.hidden) return;
+        const req = pendingSearch;
+        pendingSearch = null;
+
+        if (!isLegalSearchFen(req.fen)) {
+            setEngineStatus('ready');
             return;
         }
 
         try {
-            terminateStockfish();
-            const blob = new Blob([scriptText], { type: 'application/javascript' });
-            scriptText = ''; // Release 1.58 MB string immediately for GC
-            workerBlobUrl = URL.createObjectURL(blob);
-            stockfish = new Worker(workerBlobUrl);
-            // Revoke Blob URL once Worker has fetched it (avoids 1.58 MB pinned leak)
-            blobRevokeTimer = setTimeout(revokeWorkerBlob, 5000);
+            if (pendingNewGame) {
+                pendingNewGame = false;
+                stockfish.postMessage('ucinewgame');
+            }
+            if (pendingMultiPv !== null) {
+                const mpv = pendingMultiPv;
+                pendingMultiPv = null;
+                stockfish.postMessage(`setoption name MultiPV value ${mpv}`);
+            }
 
-            stockfish.onerror = () => {
-                setEngineStatus('error');
+            activeSearchFen = req.fen;
+            ignoringOutput = false;
+            engineSearching = true;
+            stopSent = false;
+            setEngineStatus('thinking');
+            stockfish.postMessage(`position fen ${req.fen}`);
+            stockfish.postMessage(`go depth ${req.depth} movetime ${req.movetime}`);
+        } catch (e) {
+            handleEngineFailure();
+            return;
+        }
+
+        clearTimeout(searchWatchdogTimer);
+        searchWatchdogTimer = setTimeout(() => {
+            if (!stockfish || !engineSearching) return;
+            if (!stopSent) {
+                stopSent = true;
+                try { stockfish.postMessage('stop'); } catch (e) { handleEngineFailure(); return; }
+                searchWatchdogTimer = setTimeout(() => {
+                    if (stockfish && engineSearching) handleEngineFailure();
+                }, 2200);
+            } else {
+                handleEngineFailure();
+            }
+        }, req.movetime + 1200);
+    }
+
+    function attachStockfishWorker(worker) {
+        terminateStockfish();
+        stockfish = worker;
+        setEngineStatus('loading');
+
+        stockfish.onerror = () => {
+            handleEngineFailure();
+        };
+
+        stockfish.onmessage = function (event) {
+            const line = event && event.data;
+            if (!line || typeof line !== 'string') return;
+
+            if (line === 'uciok') {
                 revokeWorkerBlob();
-            };
+                return;
+            }
 
-            stockfish.onmessage = function (event) {
-                const line = event.data;
-                if (!line || typeof line !== 'string') return;
-
-                if (line === 'uciok') {
-                    revokeWorkerBlob();
-                    return;
+            if (line === 'readyok') {
+                revokeWorkerBlob();
+                clearTimeout(searchWatchdogTimer);
+                searchWatchdogTimer = null;
+                engineReady = true;
+                engineRetryCount = 0;
+                if (!engineSearching && pendingSearch && !document.hidden) {
+                    launchPendingSearch();
+                } else if (!engineSearching) {
+                    setEngineStatus('ready');
                 }
+                return;
+            }
 
-                if (line === 'readyok') {
-                    revokeWorkerBlob();
-                    if (awaitingReady > 0) awaitingReady--;
-                    if (awaitingReady === 0 && pendingSearch) {
-                        const req = pendingSearch;
-                        pendingSearch = null;
-                        activeSearchFen = req.fen;
-                        ignoringOutput = false;
-                        setEngineStatus('thinking');
-                        stockfish.postMessage(`position fen ${req.fen}`);
-                        stockfish.postMessage(`go depth ${req.depth} movetime ${req.movetime}`);
-                        clearTimeout(searchWatchdogTimer);
-                        searchWatchdogTimer = setTimeout(() => {
-                            if (stockfish && engineState === 'thinking') {
-                                stockfish.postMessage('stop');
-                            }
-                        }, req.movetime + 900);
-                    } else if (awaitingReady === 0) {
-                        setEngineStatus('ready');
-                    }
-                    return;
-                }
+            // stockfish.js 10.0.2 runs iterative deepening via emscripten_async_call; wait for bestmove
+            // (or depth-0 terminal info) before starting the next search so two chains never overlap.
+            if (line.startsWith('bestmove') || line.startsWith('info depth 0 score')) {
+                clearTimeout(searchWatchdogTimer);
+                searchWatchdogTimer = null;
+                const wasCurrent = !ignoringOutput && activeSearchFen === currentAnalysis.fen;
+                engineSearching = false;
+                stopSent = false;
 
-                if (ignoringOutput || activeSearchFen !== currentAnalysis.fen) return;
-
-                if (line.startsWith('info depth') && line.includes(' multipv ')) {
-                    const depthMatch = line.match(/info depth (\d+)/);
-                    const multipvMatch = line.match(/multipv (\d+)/);
-                    const scoreMatch = line.match(/score (cp|mate) (-?\d+)/);
-                    const pvMatch = line.match(/ pv ([a-h][1-8][a-h][1-8][qrbn]?)/);
-
-                    if (depthMatch && multipvMatch && scoreMatch && pvMatch) {
-                        const d = parseInt(depthMatch[1], 10);
-                        const rank = parseInt(multipvMatch[1], 10);
-                        const type = scoreMatch[1];
-                        const val = parseInt(scoreMatch[2], 10);
-                        const uciMove = pvMatch[1];
-
-                        if (!isLegalUci(activeSearchFen, uciMove)) return;
-                        if (d > highestPvDepth) highestPvDepth = d;
-
-                        const mateCp = type === 'mate'
-                            ? (val > 0 ? 1500 - Math.max(0, val) * 60 : -1500 + Math.max(0, -val) * 60)
-                            : val;
-
-                        pvData[rank] = {
-                            depth: d,
-                            uci: uciMove,
-                            type,
-                            mateVal: type === 'mate' ? val : 0,
-                            rawCp: type === 'mate' ? Math.max(-1500, Math.min(1500, mateCp)) : val
-                        };
-
-                        // Progressive live updates so arrows appear in <150ms (never waiting for full depth!)
-                        const now = performance.now();
-                        const hasPrimary = !!pvData[1];
-                        if (hasPrimary && d >= 3 && (now - lastProgressiveEvalMs >= 150 || d === 3 || d === 6)) {
-                            lastProgressiveEvalMs = now;
-                            evaluateAndApplyAnalysis(false);
-                            if (CONFIG.autoMove && d >= Math.min(6, CONFIG.depth)) {
-                                triggerAutoMoveIfMyTurn();
-                            }
-                        }
-                    }
-                } else if (line.startsWith('bestmove')) {
-                    clearTimeout(searchWatchdogTimer);
-                    searchWatchdogTimer = null;
+                if (wasCurrent && line.startsWith('bestmove')) {
                     const bmMatch = line.match(/^bestmove ([a-h][1-8][a-h][1-8][qrbn]?)/);
                     if (bmMatch && !pvData[1] && isLegalUci(activeSearchFen, bmMatch[1])) {
                         pvData[1] = { depth: 1, uci: bmMatch[1], type: 'cp', mateVal: 0, rawCp: 0 };
                         highestPvDepth = Math.max(highestPvDepth, 1);
                     }
-                    setEngineStatus('ready');
                     evaluateAndApplyAnalysis(true);
                     if (CONFIG.autoMove) triggerAutoMoveIfMyTurn();
                 }
-            };
 
-            stockfish.postMessage('uci');
-            stockfish.postMessage('setoption name Hash value 16');
-            stockfish.postMessage('setoption name Threads value 1');
-            stockfish.postMessage('setoption name Contempt value 0');
-            stockfish.postMessage('setoption name Skill Level value 20');
-            stockfish.postMessage(`setoption name MultiPV value ${CONFIG.multiPV}`);
-            awaitingReady = 1;
-            stockfish.postMessage('isready');
+                if (pendingSearch && engineReady && !document.hidden) {
+                    launchPendingSearch();
+                } else {
+                    setEngineStatus('ready');
+                }
+                return;
+            }
+
+            if (ignoringOutput || !engineSearching || activeSearchFen !== currentAnalysis.fen) return;
+
+            if (line.startsWith('info depth') && line.includes(' pv ')) {
+                const depthMatch = line.match(/info depth (\d+)/);
+                const multipvMatch = line.match(/multipv (\d+)/);
+                const scoreMatch = line.match(/score (cp|mate) (-?\d+)/);
+                const pvMatch = line.match(/ pv ([a-h][1-8][a-h][1-8][qrbn]?)/);
+
+                if (depthMatch && scoreMatch && pvMatch) {
+                    const d = parseInt(depthMatch[1], 10);
+                    const rank = multipvMatch ? parseInt(multipvMatch[1], 10) : 1;
+                    const type = scoreMatch[1];
+                    const val = parseInt(scoreMatch[2], 10);
+                    const uciMove = pvMatch[1];
+
+                    if (!isLegalUci(activeSearchFen, uciMove)) return;
+                    if (d > highestPvDepth) highestPvDepth = d;
+
+                    const mateCp = type === 'mate'
+                        ? (val > 0 ? 1500 - Math.max(0, val) * 60 : -1500 + Math.max(0, -val) * 60)
+                        : val;
+
+                    pvData[rank] = {
+                        depth: d,
+                        uci: uciMove,
+                        type,
+                        mateVal: type === 'mate' ? val : 0,
+                        rawCp: type === 'mate' ? Math.max(-1500, Math.min(1500, mateCp)) : val
+                    };
+
+                    // Progressive live updates so arrows appear in <150ms (never waiting for full depth!)
+                    const now = performance.now();
+                    const hasPrimary = !!pvData[1];
+                    if (hasPrimary && d >= 3 && (now - lastProgressiveEvalMs >= 150 || d === 3 || d === 6)) {
+                        lastProgressiveEvalMs = now;
+                        evaluateAndApplyAnalysis(false);
+                        if (CONFIG.autoMove && d >= Math.min(6, CONFIG.depth)) {
+                            triggerAutoMoveIfMyTurn();
+                        }
+                    }
+                }
+            }
+        };
+
+        // Do NOT send Threads or Hash to stockfish.js 10.0.2: both are fixed (1 / 16MB),
+        // and setoption Threads destroys MainThread while scheduling async search on the freed pointer.
+        stockfish.postMessage('uci');
+        stockfish.postMessage('setoption name Contempt value 0');
+        stockfish.postMessage('setoption name Skill Level value 20');
+        stockfish.postMessage(`setoption name MultiPV value ${CONFIG.multiPV}`);
+        stockfish.postMessage('isready');
+
+        clearTimeout(searchWatchdogTimer);
+        searchWatchdogTimer = setTimeout(() => {
+            if (stockfish && !engineReady) handleEngineFailure();
+        }, 8000);
+    }
+
+    async function initStockfish() {
+        if (destroyed || opts.testMode || engineInitInFlight) return;
+        engineInitInFlight = true;
+        setEngineStatus('loading');
+
+        try {
+            let scriptText = await readCachedEngine();
+
+            // 1. Prefer offline APK bundled stockfish.js (immune to CSP & works offline)
+            if (!isValidStockfishSource(scriptText)) {
+                scriptText = await requestBundledStockfish();
+                if (isValidStockfishSource(scriptText)) {
+                    writeCachedEngine(scriptText);
+                }
+            }
+
+            // 2. Fallback to CDN fetch / GM_xmlhttpRequest (for Tampermonkey / browser)
+            if (!isValidStockfishSource(scriptText)) {
+                const urls = [
+                    'https://cdnjs.cloudflare.com/ajax/libs/stockfish.js/10.0.2/stockfish.js',
+                    'https://cdn.jsdelivr.net/npm/stockfish.js@10.0.2/stockfish.js'
+                ];
+                for (let i = 0; i < urls.length; i++) {
+                    try {
+                        const res = await fetch(urls[i]);
+                        if (res && res.ok) {
+                            const txt = await res.text();
+                            if (isValidStockfishSource(txt)) {
+                                scriptText = txt;
+                                break;
+                            }
+                        }
+                    } catch (e) {}
+
+                    if (!isValidStockfishSource(scriptText) && typeof GM_xmlhttpRequest === 'function') {
+                        try {
+                            const txt = await new Promise((resolve) => {
+                                GM_xmlhttpRequest({
+                                    method: 'GET',
+                                    url: urls[i],
+                                    onload: (r) => resolve(r && r.status === 200 ? r.responseText : ''),
+                                    onerror: () => resolve('')
+                                });
+                            });
+                            if (isValidStockfishSource(txt)) {
+                                scriptText = txt;
+                                break;
+                            }
+                        } catch (e) {}
+                    }
+                }
+                if (isValidStockfishSource(scriptText)) {
+                    writeCachedEngine(scriptText);
+                }
+            }
+
+            if (destroyed) return;
+            if (!isValidStockfishSource(scriptText)) {
+                handleEngineFailure();
+                return;
+            }
+
+            terminateStockfish();
+            const blob = new Blob([scriptText], { type: 'application/javascript' });
+            scriptText = ''; // Release 1.58 MB string immediately for GC
+            const blobUrl = URL.createObjectURL(blob);
+            let worker;
+            try {
+                worker = new Worker(blobUrl);
+            } catch (workerErr) {
+                try { URL.revokeObjectURL(blobUrl); } catch (_) {}
+                throw workerErr;
+            }
+            attachStockfishWorker(worker);
+            workerBlobUrl = blobUrl;
+            // Revoke Blob URL once Worker has fetched it (avoids 1.58 MB pinned leak)
+            blobRevokeTimer = setTimeout(revokeWorkerBlob, 15000);
 
             if (lastFen) analyzeCurrentBoard(true);
         } catch (err) {
-            setEngineStatus('error');
-            revokeWorkerBlob();
+            handleEngineFailure();
             console.error('Stockfish init failed:', err);
+        } finally {
+            engineInitInFlight = false;
         }
     }
 
     function startStockfishSearch(fen, isMyTurn) {
-        if (!stockfish || document.hidden) return;
+        if (destroyed || document.hidden || !isLegalSearchFen(fen)) return;
         const profile = ELO_PROFILES[CONFIG.elo] || ELO_PROFILES[1500];
         const depth = isMyTurn ? CONFIG.depth : Math.min(6, CONFIG.depth);
         const movetime = isMyTurn ? profile.movetime : 260;
 
         pendingSearch = { fen, depth, movetime };
-        awaitingReady++;
         ignoringOutput = true;
-        clearTimeout(searchWatchdogTimer);
-        setEngineStatus('thinking');
-        stockfish.postMessage('stop');
-        stockfish.postMessage('isready');
+
+        if (!stockfish) {
+            if (!engineInitInFlight && engineState === 'error' && engineRetryCount < 3) {
+                initStockfish();
+            }
+            return;
+        }
+
+        if (!engineReady) {
+            setEngineStatus('loading');
+            return;
+        }
+
+        if (engineSearching) {
+            setEngineStatus('thinking');
+            if (!stopSent) {
+                stopSent = true;
+                try { stockfish.postMessage('stop'); } catch (e) { handleEngineFailure(); return; }
+                clearTimeout(searchWatchdogTimer);
+                searchWatchdogTimer = setTimeout(() => {
+                    if (stockfish && engineSearching) handleEngineFailure();
+                }, 2500);
+            }
+            return;
+        }
+
+        launchPendingSearch();
     }
 
     // --- 8. CLEAN, SIMPLE, FLAT HUD (ZERO NEON) ---
@@ -2533,6 +2735,7 @@ function initChessHelper(options) {
         });
 
         ui.btnScan.addEventListener('click', () => {
+            engineRetryCount = 0;
             if (engineState === 'error' || !stockfish) {
                 initStockfish();
             }
@@ -2556,9 +2759,7 @@ function initChessHelper(options) {
             ui.btnDepth.textContent = `Depth: ${CONFIG.depth}`;
             ui.eloTicks.forEach((el, i) => el.classList.toggle('active', i === idx));
 
-            if (stockfish) {
-                stockfish.postMessage(`setoption name MultiPV value ${profile.multiPV}`);
-            }
+            pendingMultiPv = profile.multiPV;
             evaluateAndApplyAnalysis(false);
             analyzeCurrentBoard(true);
         };
@@ -2674,6 +2875,10 @@ function initChessHelper(options) {
     window.__chessEnsureHUD = function () {
         if (destroyed) return;
         injectStylesAndHUD();
+        if (!stockfish && !engineInitInFlight) {
+            engineRetryCount = 0;
+            initStockfish();
+        }
         analyzeCurrentBoard(true);
     };
     window.__neonEnsureHUD = window.__chessEnsureHUD;
@@ -2772,6 +2977,8 @@ function initChessHelper(options) {
             svg.setAttribute('preserveAspectRatio', 'none');
             // Mount on document.body (outside wc-chess-board) so Shadow DOM / canvas / re-renders never hide arrows
             document.body.appendChild(svg);
+            lastArrowSig = '';
+            lastRectSig = '';
         }
         return svg;
     }
@@ -2942,13 +3149,16 @@ function initChessHelper(options) {
                     analyzeCurrentBoard(false);
                 }, 120);
             });
-            const observeTarget = board.shadowRoot || board;
-            boardObserver.observe(observeTarget, {
+            const obsOpts = {
                 childList: true,
                 subtree: true,
                 attributes: true,
                 attributeFilter: ['class', 'flipped', 'fen']
-            });
+            };
+            boardObserver.observe(board, obsOpts);
+            if (board.shadowRoot) {
+                boardObserver.observe(board.shadowRoot, obsOpts);
+            }
         }
 
         if (typeof ResizeObserver === 'function') {
@@ -2973,9 +3183,7 @@ function initChessHelper(options) {
                 detachBoardObservers();
                 clearAutoMoveTimer();
                 cancelActiveDrags();
-                if (stockfish && engineState === 'thinking') {
-                    stockfish.postMessage('stop');
-                }
+                requestEngineStop();
                 lastFen = '';
                 prevBoardFen = '';
                 lastOpponentToSq = '';
@@ -2989,7 +3197,7 @@ function initChessHelper(options) {
 
         attachBoardObserver(board);
 
-        const currentFen = getBoardFen(board);
+        const currentFen = getBoardFen(board, true);
         if (!currentFen) return;
         if (!force && currentFen === lastFen) {
             // Keep overlay synced if viewport scrolled or board shifted
@@ -3006,7 +3214,7 @@ function initChessHelper(options) {
             matchSeed = Math.floor(Math.random() * 100000);
             lastOpponentToSq = '';
             prevBoardFen = '';
-            if (stockfish) stockfish.postMessage('ucinewgame');
+            pendingNewGame = true;
         } else if (prevBoardFen && prevBoardFen !== currentFen) {
             lastOpponentToSq = inferLastMoveToSquare(prevBoardFen, currentFen);
         }
@@ -3034,6 +3242,7 @@ function initChessHelper(options) {
         currentAnalysis.isGameOver = isGameOver;
 
         if (isGameOver) {
+            requestEngineStop();
             currentAnalysis.statusText = 'Match finished';
             hideOverlaySvg();
             scheduleRender(true);
@@ -3050,9 +3259,8 @@ function initChessHelper(options) {
             scheduleRender(true);
         }
 
-        if (stockfish) {
-            startStockfishSearch(currentFen, isMyTurn);
-        } else if (cand && CONFIG.autoMove && isMyTurn) {
+        startStockfishSearch(currentFen, isMyTurn);
+        if (!stockfish && cand && CONFIG.autoMove && isMyTurn) {
             triggerAutoMoveIfMyTurn();
         }
     }
@@ -3319,10 +3527,10 @@ function initChessHelper(options) {
         // Pause background CPU when tab/app goes inactive; re-scan cleanly when foregrounded
         bindGlobal(document, 'visibilitychange', () => {
             if (document.hidden) {
-                if (stockfish && engineState === 'thinking') stockfish.postMessage('stop');
+                requestEngineStop();
             } else {
                 lastRectSig = '';
-                analyzeCurrentBoard(false);
+                analyzeCurrentBoard(!currentAnalysis.good.uci);
             }
         });
 
@@ -3356,6 +3564,14 @@ function initChessHelper(options) {
         drawBoardArrows,
         analyzeCurrentBoard,
         evaluateAndApplyAnalysis,
+        attachStockfishWorker,
+        getEngineState: () => ({
+            state: engineState,
+            ready: engineReady,
+            searching: engineSearching,
+            hasWorker: !!stockfish
+        }),
+        getAnalysis: () => currentAnalysis,
         setAnalysisForTest: (patch) => {
             Object.assign(currentAnalysis, patch);
             lastArrowSig = '';

@@ -286,4 +286,119 @@ function createMockEnv() {
     assert.strictEqual(env.win.__chessHelperActive, false, 'destroy() must reset active guard');
 }
 
+// 5. Stockfish 10.0.2 crash fix & async bestmove sync across Move 1 -> Move 2 -> Move 3+ (out of book)
+{
+    const env = createMockEnv();
+    env.body.appendChild(env.makeNode('div', { id: 'chess-hud-panel' }));
+    const api = env.init();
+
+    const sent = [];
+    let terminated = false;
+    const mockWorker = {
+        onmessage: null,
+        onerror: null,
+        postMessage(cmd) { sent.push(cmd); },
+        terminate() { terminated = true; }
+    };
+    const emit = (line) => mockWorker.onmessage && mockWorker.onmessage({ data: line });
+
+    api.attachStockfishWorker(mockWorker);
+
+    // Must NEVER send Threads or Hash to stockfish.js 10.0.2 (Threads triggers ~Thread() UAF crash)
+    assert.ok(!sent.some((c) => /setoption name Threads/i.test(c)), 'Must NOT send setoption Threads to stockfish.js 10.0.2');
+    assert.ok(!sent.some((c) => /setoption name Hash/i.test(c)), 'Must NOT send setoption Hash to stockfish.js 10.0.2');
+    assert.ok(sent.includes('uci') && sent.includes('isready'), 'Must send uci and isready on startup');
+
+    let liveFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+    const board = env.makeNode('wc-chess-board', {
+        rect: { left: 20, top: 100, width: 360, height: 360, right: 380, bottom: 460 }
+    });
+    board.game = {
+        getFEN: () => liveFen,
+        getPlayingAs: () => 1,
+        isGameOver: () => false
+    };
+    env.setBoards([board]);
+
+    // Move 1 (in book) starts while engine is still warming up
+    api.analyzeCurrentBoard(true);
+    assert.ok(api.getAnalysis().good.uci, 'Move 1 book move must be shown immediately');
+    assert.strictEqual(sent.filter((c) => c.startsWith('go ')).length, 0, 'Must not send go before readyok');
+
+    // Engine becomes ready -> launches Move 1 search
+    emit('uciok');
+    emit('readyok');
+    assert.strictEqual(api.getEngineState().ready, true);
+    assert.strictEqual(api.getEngineState().searching, true);
+    assert.strictEqual(sent.filter((c) => c.startsWith('go ')).length, 1);
+
+    // Move 2 (after 1.e4 e5) arrives WHILE Move 1 search is STILL active!
+    // Must send 'stop' and WAIT for 'bestmove' before sending next position+go (no async overlap)
+    liveFen = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2';
+    api.analyzeCurrentBoard(false);
+    assert.strictEqual(sent[sent.length - 1], 'stop', 'Must stop active search first');
+    assert.strictEqual(sent.filter((c) => c.startsWith('go ')).length, 1, 'Must NOT overlap second go before bestmove');
+
+    // Stale Move 1 bestmove arrives -> engine launches Move 2 search cleanly
+    emit('bestmove e2e4');
+    assert.strictEqual(sent.filter((c) => c.startsWith('go ')).length, 2, 'Move 2 search must launch right after stale bestmove');
+    assert.ok(sent.some((c) => c === `position fen ${liveFen}`), 'Move 2 FEN must be sent');
+
+    // Move 3 (out of HUMAN_BOOK: 1.e4 e5 2.Nf3 f6) arrives while Move 2 search is active
+    liveFen = 'rnbqkbnr/pppp2pp/5p2/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 0 3';
+    api.analyzeCurrentBoard(false);
+    assert.strictEqual(api.getAnalysis().good.uci, '', 'Out-of-book Move 3 starts waiting for Stockfish');
+    emit('bestmove g1f3'); // finishes Move 2 -> launches Move 3
+    assert.strictEqual(sent.filter((c) => c.startsWith('go ')).length, 3, 'Move 3 search must launch cleanly');
+
+    // Stockfish returns MultiPV lines for Move 3
+    emit('info depth 4 seldepth 6 multipv 1 score cp 280 pv f3e5 f6e5');
+    emit('info depth 4 seldepth 6 multipv 2 score cp 120 pv f1c4 b8c6');
+    emit('bestmove f3e5');
+    assert.strictEqual(api.getAnalysis().good.uci, 'f3e5', 'Move 3 out-of-book move must be detected from Stockfish');
+    assert.strictEqual(api.getEngineState().searching, false, 'Engine must return to idle after bestmove');
+    api.drawBoardArrows();
+    const svgAfterM3 = env.doc.getElementById('chess-arrow-overlay');
+    assert.ok(svgAfterM3 && svgAfterM3.innerHTML.includes('<line'), 'Move 3 arrow must be visible on board');
+
+    // Move 4 continues working smoothly
+    liveFen = 'rnbqkbnr/pppp2pp/8/4p3/4P3/8/PPPP1PPP/RNBQKB1R w KQkq - 0 4';
+    api.analyzeCurrentBoard(false);
+    assert.strictEqual(sent.filter((c) => c.startsWith('go ')).length, 4, 'Move 4 search must launch immediately');
+    emit('info depth 5 multipv 1 score cp 420 pv d1h5 g7g6');
+    emit('bestmove d1h5');
+    assert.strictEqual(api.getAnalysis().good.uci, 'd1h5', 'Move 4 must also be detected');
+
+    // Worker crash must cleanly null worker and set error state (never stuck thinking on dead worker)
+    mockWorker.onerror(new Error('simulated crash'));
+    assert.strictEqual(terminated, true, 'Crashed worker must be terminated');
+    assert.strictEqual(api.getEngineState().hasWorker, false, 'Crashed worker ref must be cleared');
+    assert.strictEqual(api.getEngineState().state, 'error', 'Engine state must be error after crash');
+
+    api.destroy();
+}
+
+// 6. DOM FEN fallback: stale fen attribute ignored + illegal check turn self-corrected
+{
+    const env = createMockEnv();
+    const api = env.init();
+
+    // Board has a stale initial 'fen' attribute, while DOM pieces show White Rook giving check to Black King on e8
+    const checkPieces = [
+        env.makeNode('div', { className: 'piece wk square-51' }),
+        env.makeNode('div', { className: 'piece bk square-58' }),
+        env.makeNode('div', { className: 'piece wr square-54' })
+    ];
+    const domBoard = env.makeNode('wc-chess-board', {
+        fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+        rect: { left: 20, top: 100, width: 360, height: 360, right: 380, bottom: 460 }
+    });
+    domBoard.querySelectorAll = (sel) => (sel === '.piece' ? checkPieces : []);
+    env.setBoards([domBoard]);
+
+    const fen = api.getBoardFen(domBoard, true);
+    assert.ok(fen && fen.startsWith('4k3/8/8/8/4R3/8/8/4K3 b'), `Must ignore stale fen attr and self-correct check turn to Black, got: ${fen}`);
+    api.destroy();
+}
+
 console.log('ALL HELPER TESTS PASSED');
