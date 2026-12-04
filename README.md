@@ -131,6 +131,13 @@ Output APK: `platforms/android/app/build/outputs/apk/debug/app-debug.apk`
 
 ---
 
+## Premove Mode (v2.0.3)
+
+Toggle **Premove: ON** in the HUD. While it is on, board arrows are hidden and the
+HUD shows the top candidate as text (`PREMOVE: Nf3 (g1f3)`) during the opponent's
+turn. Press **SET** to queue that premove with pointer input — nothing is executed
+automatically and no arrow is drawn. The setting persists in `localStorage`.
+
 ## Chess.com App Injector (v1.1.1)
 
 `injector/` contains a Frida-based injector for the official chess.com Android app

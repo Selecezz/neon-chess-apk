@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chess Helper (Human Move Prediction & Clean HUD)
 // @namespace    https://github.com/Selecezz/neon-chess-apk
-// @version      2.0.2
+// @version      2.0.3
 // @description  Fast, lag-free Chess.com move arrows with human-style move prediction, ELO calibration, and clean minimal UI
 // @author       Selecezz
 // @match        https://www.chess.com/*
@@ -879,7 +879,11 @@ function initChessHelper(options) {
         // Human drag input (synthetic pointer drag) stays independent from arrow visibility
         humanDrag: getStore('nc_stealth') !== 'false',
         // New v2 key so existing users whose v1.1.0 forced nc_arrows=false see arrows immediately
-        showArrows: getStore('ch_arrows_v2') !== 'false'
+        showArrows: getStore('ch_arrows_v2') !== 'false',
+        // Premove mode: show the candidate as text in the HUD instead of a board
+        // arrow, and let the user queue it themselves with the SET button.
+        premoveMode: getStore('ch_premode') === 'true',
+        premoveUci: ''
     };
 
     // --- 4. RUNTIME STATE & LEAK-FREE RESOURCE TRACKING ---
@@ -2450,6 +2454,33 @@ function initChessHelper(options) {
                     border-color: #22c55e;
                     color: #f0fdf4;
                 }
+                .ch-premove {
+                    display: none;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: 8px;
+                    margin-top: 6px;
+                    padding: 5px 8px;
+                    border: 1px solid #3b82f6;
+                    border-radius: 6px;
+                    background: rgba(59, 130, 246, 0.12);
+                    font-size: 10px;
+                    font-weight: 700;
+                    color: #bfdbfe;
+                }
+                .ch-premove.active { display: flex; }
+                .ch-premove-set {
+                    background: #3b82f6;
+                    border: none;
+                    border-radius: 4px;
+                    color: #fff;
+                    font-family: inherit;
+                    font-size: 10px;
+                    font-weight: 800;
+                    padding: 4px 9px;
+                    cursor: pointer;
+                }
+                .ch-premove-set:disabled { opacity: 0.45; cursor: default; }
                 .ch-settings {
                     display: none;
                     margin-top: 7px;
@@ -2599,9 +2630,15 @@ function initChessHelper(options) {
                     <button class="ch-play" data-play="3" title="Play move 3">▶</button>
                 </div>
 
+                <div class="ch-premove ${CONFIG.premoveMode ? 'active' : ''}" id="ch-premove">
+                    <span id="ch-premove-label">PREMOVE: —</span>
+                    <button class="ch-premove-set" id="ch-premove-set" title="Queue this premove for your next turn">SET</button>
+                </div>
+
                 <div class="ch-grid">
                     <button class="ch-btn ${CONFIG.showArrows ? 'active' : ''}" id="ch-btn-arrows">Arrows: ${CONFIG.showArrows ? 'ON' : 'OFF'}</button>
                     <button class="ch-btn ${CONFIG.autoMove ? 'active' : ''}" id="ch-btn-auto">Auto: ${CONFIG.autoMove ? 'ON' : 'OFF'}</button>
+                    <button class="ch-btn ${CONFIG.premoveMode ? 'active' : ''}" id="ch-btn-premove" title="Show premove as text instead of a board arrow">Premove: ${CONFIG.premoveMode ? 'ON' : 'OFF'}</button>
                     <button class="ch-btn" id="ch-btn-scan">Scan</button>
                 </div>
 
@@ -2660,6 +2697,10 @@ function initChessHelper(options) {
             settingsDrawer: hud.querySelector('#ch-settings'),
             btnArrows: hud.querySelector('#ch-btn-arrows'),
             btnAuto: hud.querySelector('#ch-btn-auto'),
+            btnPremove: hud.querySelector('#ch-btn-premove'),
+            btnPremoveSet: hud.querySelector('#ch-premove-set'),
+            premoveBox: hud.querySelector('#ch-premove'),
+            premoveLabel: hud.querySelector('#ch-premove-label'),
             btnScan: hud.querySelector('#ch-btn-scan'),
             eloSlider: hud.querySelector('#ch-elo-slider'),
             eloVal: hud.querySelector('#ch-elo-val'),
@@ -2732,6 +2773,35 @@ function initChessHelper(options) {
             ui.btnAuto.classList.toggle('active', CONFIG.autoMove);
             if (CONFIG.autoMove) triggerAutoMoveIfMyTurn();
             else clearAutoMoveTimer();
+        });
+
+        ui.btnPremove.addEventListener('click', () => {
+            CONFIG.premoveMode = !CONFIG.premoveMode;
+            setStore('ch_premode', CONFIG.premoveMode);
+            ui.btnPremove.textContent = `Premove: ${CONFIG.premoveMode ? 'ON' : 'OFF'}`;
+            ui.btnPremove.classList.toggle('active', CONFIG.premoveMode);
+            ui.premoveBox.classList.toggle('active', CONFIG.premoveMode);
+            if (!CONFIG.premoveMode) {
+                CONFIG.premoveUci = '';
+                updatePremoveUI();
+            }
+            lastArrowSig = '';
+            lastHudSig = '';
+            scheduleRender(true);
+        });
+
+        ui.btnPremoveSet.addEventListener('click', () => {
+            const uci = CONFIG.premoveUci;
+            if (!uci) return;
+            if (setPremoveOnBoard(uci)) {
+                ui.premoveLabel.textContent = `PREMOVE SET: ${uci}`;
+                ui.btnPremoveSet.disabled = true;
+                setTimeout(() => {
+                    if (destroyed) return;
+                    ui.btnPremoveSet.disabled = false;
+                    updatePremoveUI();
+                }, 1800);
+            }
         });
 
         ui.btnScan.addEventListener('click', () => {
@@ -2914,7 +2984,8 @@ function initChessHelper(options) {
             currentAnalysis.isGambitBook, currentAnalysis.statusText,
             g.uci, g.eval, g.tag, g.winPct,
             m2.uci, m2.eval, m2.tag,
-            m3.uci, m3.eval, m3.tag
+            m3.uci, m3.eval, m3.tag,
+            CONFIG.premoveMode
         ].join('|');
 
         if (sig === lastHudSig) return;
@@ -2966,6 +3037,7 @@ function initChessHelper(options) {
         ui.win.textContent = `You ${winPct}%`;
         ui.loss.textContent = `${100 - winPct}% Opp`;
         ui.bar.style.width = `${winPct}%`;
+        updatePremoveUI();
     }
 
     function ensureOverlaySvg() {
@@ -3033,9 +3105,69 @@ function initChessHelper(options) {
         return { x: col * 12.5 + 6.25, y: row * 12.5 + 6.25 };
     }
 
+    function premoveSquareEl(name) {
+        return document.querySelector('[data-square="' + name + '"]') ||
+               document.querySelector('square.' + name) ||
+               document.querySelector('.square-' + name) ||
+               document.querySelector('.' + name);
+    }
+
+    function premoveFire(el, type, pt) {
+        const init = {
+            bubbles: true, cancelable: true, view: window,
+            clientX: pt.x, clientY: pt.y, screenX: pt.x, screenY: pt.y,
+            button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse'
+        };
+        let ev;
+        try { ev = new PointerEvent(type, init); }
+        catch (e) { ev = new MouseEvent(type, init); }
+        el.dispatchEvent(ev);
+    }
+
+    // Queue a premove with trusted-looking pointer input on the opponent's turn.
+    // Nothing is executed and no arrow is drawn — the user keeps the final say.
+    function setPremoveOnBoard(uci) {
+        if (!uci || uci.length < 4) return false;
+        if (!currentAnalysis.fen || currentAnalysis.isGameOver) return false;
+        if (currentAnalysis.myColor === currentAnalysis.turnColor) return false;
+        const board = getBoardElement();
+        if (!board) return false;
+        const from = premoveSquareEl(uci.slice(0, 2));
+        const to = premoveSquareEl(uci.slice(2, 4));
+        if (!from || !to) return false;
+        const rf = from.getBoundingClientRect();
+        const rt = to.getBoundingClientRect();
+        const a = { x: rf.left + rf.width / 2, y: rf.top + rf.height / 2 };
+        const b = { x: rt.left + rt.width / 2, y: rt.top + rt.height / 2 };
+        premoveFire(from, 'pointerdown', a);
+        premoveFire(from, 'pointerup', a);
+        premoveFire(to, 'pointerdown', b);
+        premoveFire(to, 'pointerup', b);
+        return true;
+    }
+
+    function updatePremoveUI() {
+        if (!ui || !ui.premoveBox) return;
+        ui.premoveBox.classList.toggle('active', !!CONFIG.premoveMode);
+        const myTurn = !!currentAnalysis.fen &&
+            currentAnalysis.myColor === currentAnalysis.turnColor &&
+            !currentAnalysis.isGameOver;
+        const uci = CONFIG.premoveMode && !myTurn && !currentAnalysis.isGameOver
+            ? (currentAnalysis.good && currentAnalysis.good.uci) || ''
+            : '';
+        CONFIG.premoveUci = uci;
+        const fmt = uci ? formatUciWithSan(currentAnalysis.fen, uci) : null;
+        ui.premoveLabel.textContent = fmt
+            ? `PREMOVE: ${fmt.san} (${uci})`
+            : (CONFIG.premoveMode ? 'PREMOVE: wait for opponent' : 'PREMOVE: OFF');
+        if (ui.btnPremoveSet) ui.btnPremoveSet.disabled = !uci;
+    }
+
     function drawBoardArrows() {
         const board = getBoardElement();
-        if (!board || !CONFIG.showArrows || currentAnalysis.isGameOver || !currentAnalysis.fen) {
+        // Premove mode is deliberately text-only: no board arrow, no auto-execute.
+        if (!board || !CONFIG.showArrows || CONFIG.premoveMode ||
+            currentAnalysis.isGameOver || !currentAnalysis.fen) {
             hideOverlaySvg();
             return;
         }
