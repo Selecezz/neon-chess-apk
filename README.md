@@ -98,5 +98,20 @@ cordova build android --debug -- --packageType=apk
 The output APK will be located at:
 `platforms/android/app/build/outputs/apk/debug/app-debug.apk`
 
+## Chess.com App Injector (v1.1.1)
+
+`injector/` contains a Frida-based injector for the official chess.com Android app
+and a stealth layer for the userscript build:
+
+- `injector/inject.py` — attach/spawn the app and send the helper into its WebViews.
+- `injector/chess_webview_injector.js` — hooks `WebView.loadUrl` and
+  `WebViewClient.onPageFinished`.
+- `injector/stealth.js` — trusted-pointer move routing, `isTrusted` spoof, and
+  human-jittered auto-move delay.
+- `injector/README.md` — full usage and limitations.
+
+For the mobile/browser web site, install `NeonChessHelper.user.js` directly in
+Tampermonkey/Violentmonkey — no root or injector needed.
+
 ## Disclaimer
 This project is intended strictly for educational purposes, WebWorker engine integration testing, and opening repertoire practice. Using real-time engine assistance during rated online games violates platform Fair Play policies. Use responsibly in offline or computer training modes.

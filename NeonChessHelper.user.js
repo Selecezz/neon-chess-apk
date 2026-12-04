@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         Neon Chess Pro Assistant & HUD (ELO Slider + Auto-Gambit)
 // @namespace    https://github.com/Selecezz/neon-chess-apk
-// @version      1.0.4
+// @version      1.0.5
 // @description  Smart Auto-Gambit, Multi-PV Stockfish 10.0.2 & 400/800/1500/2000/2500 ELO Guide Slider for Chess.com
 // @author       Selecezz
 // @match        https://www.chess.com/*
