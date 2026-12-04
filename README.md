@@ -131,5 +131,20 @@ Output APK: `platforms/android/app/build/outputs/apk/debug/app-debug.apk`
 
 ---
 
+## Chess.com App Injector (v1.1.1)
+
+`injector/` contains a Frida-based injector for the official chess.com Android app
+and a stealth layer for the userscript build:
+
+- `injector/inject.py` — attach/spawn the app and send the helper into its WebViews.
+- `injector/chess_webview_injector.js` — hooks `WebView.loadUrl` and
+  `WebViewClient.onPageFinished`.
+- `injector/stealth.js` — trusted-pointer move routing, `isTrusted` spoof, and
+  human-jittered auto-move delay.
+- `injector/README.md` — full usage and limitations.
+
+For the mobile/browser web site, install `NeonChessHelper.user.js` directly in
+Tampermonkey/Violentmonkey — no root or injector needed.
+
 ## Disclaimer
 Intended for educational purposes, opening practice, and WebWorker integration testing. Using live engine assistance during rated online matches violates Chess.com Fair Play policies.

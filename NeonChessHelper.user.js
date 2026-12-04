@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chess Helper (Human Move Prediction & Clean HUD)
 // @namespace    https://github.com/Selecezz/neon-chess-apk
-// @version      2.0.1
+// @version      2.0.2
 // @description  Fast, lag-free Chess.com move arrows with human-style move prediction, ELO calibration, and clean minimal UI
 // @author       Selecezz
 // @match        https://www.chess.com/*
