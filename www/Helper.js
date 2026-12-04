@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chess Helper (Human Move Prediction & Clean HUD)
 // @namespace    https://github.com/Selecezz/neon-chess-apk
-// @version      2.0.3
+// @version      2.0.4
 // @description  Fast, lag-free Chess.com move arrows with human-style move prediction, ELO calibration, and clean minimal UI
 // @author       Selecezz
 // @match        https://www.chess.com/*
@@ -3163,11 +3163,55 @@ function initChessHelper(options) {
         if (ui.btnPremoveSet) ui.btnPremoveSet.disabled = !uci;
     }
 
+    // Hollow piece-style marker on the premove destination square. It is not an
+    // arrow and it never moves a piece — chess.com itself renders the native
+    // hollow/ghost piece once SET queues the premove.
+    function drawPremoveGhost(svg, board) {
+        const uci = CONFIG.premoveUci;
+        const isFlipped = isBoardFlipped(board);
+        const sig = ['ghost', uci, isFlipped].join('|');
+        if (sig === lastArrowSig) return;
+        lastArrowSig = sig;
+        svg.innerHTML = '';
+        if (!uci || uci.length < 4) return;
+
+        const from = uciToCoords(uci.slice(0, 2), isFlipped);
+        const to = uciToCoords(uci.slice(2, 4), isFlipped);
+        const ns = 'http://www.w3.org/2000/svg';
+
+        const src = document.createElementNS(ns, 'circle');
+        src.setAttribute('cx', from.x);
+        src.setAttribute('cy', from.y);
+        src.setAttribute('r', '3.1');
+        src.setAttribute('fill', 'none');
+        src.setAttribute('stroke', '#bfdbfe');
+        src.setAttribute('stroke-width', '0.9');
+        src.setAttribute('stroke-dasharray', '1.6 1.4');
+        src.setAttribute('opacity', '0.75');
+        svg.appendChild(src);
+
+        const halo = document.createElementNS(ns, 'circle');
+        halo.setAttribute('cx', to.x);
+        halo.setAttribute('cy', to.y);
+        halo.setAttribute('r', '5.6');
+        halo.setAttribute('fill', 'rgba(59,130,246,0.18)');
+        halo.setAttribute('stroke', '#bfdbfe');
+        halo.setAttribute('stroke-width', '1.1');
+        svg.appendChild(halo);
+
+        const hollow = document.createElementNS(ns, 'circle');
+        hollow.setAttribute('cx', to.x);
+        hollow.setAttribute('cy', to.y);
+        hollow.setAttribute('r', '3.2');
+        hollow.setAttribute('fill', 'none');
+        hollow.setAttribute('stroke', '#eff6ff');
+        hollow.setAttribute('stroke-width', '1.2');
+        svg.appendChild(hollow);
+    }
+
     function drawBoardArrows() {
         const board = getBoardElement();
-        // Premove mode is deliberately text-only: no board arrow, no auto-execute.
-        if (!board || !CONFIG.showArrows || CONFIG.premoveMode ||
-            currentAnalysis.isGameOver || !currentAnalysis.fen) {
+        if (!board || currentAnalysis.isGameOver || !currentAnalysis.fen) {
             hideOverlaySvg();
             return;
         }
@@ -3175,6 +3219,16 @@ function initChessHelper(options) {
         if (!syncOverlayRect(board)) return;
         const svg = ensureOverlaySvg();
         if (!svg) return;
+
+        // Premove mode: hollow ghost marker instead of an arrow.
+        if (CONFIG.premoveMode) {
+            drawPremoveGhost(svg, board);
+            return;
+        }
+        if (!CONFIG.showArrows) {
+            hideOverlaySvg();
+            return;
+        }
 
         const isFlipped = isBoardFlipped(board);
         const isMyTurn = currentAnalysis.myColor === currentAnalysis.turnColor;
