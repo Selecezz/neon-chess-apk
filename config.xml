@@ -1,5 +1,5 @@
 <?xml version='1.0' encoding='utf-8'?>
-<widget id="com.neon.chesshelper" version="2.0.4" xmlns="http://www.w3.org/ns/widgets">
+<widget id="com.neon.chesshelper" version="2.0.5" xmlns="http://www.w3.org/ns/widgets">
     <name>Chess Helper</name>
     <description>Lightweight human-style chess move assistant for Chess.com</description>
     <author email="dev@local">Selecezz</author>

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chess Helper (Human Move Prediction & Clean HUD)
 // @namespace    https://github.com/Selecezz/neon-chess-apk
-// @version      2.0.4
+// @version      2.0.5
 // @description  Fast, lag-free Chess.com move arrows with human-style move prediction, ELO calibration, and clean minimal UI
 // @author       Selecezz
 // @match        https://www.chess.com/*
@@ -3146,6 +3146,40 @@ function initChessHelper(options) {
         return true;
     }
 
+    // The engine PV on the opponent's turn is the OPPONENT's best move. A
+    // premove must be OUR reply, so apply that predicted reply to the board and
+    // pick our most natural move from the resulting position.
+    function predictUserPremove() {
+        const fen = currentAnalysis.fen;
+        const oppUci = currentAnalysis.good && currentAnalysis.good.uci;
+        if (!fen || !oppUci || oppUci.length < 4) return '';
+        if (!isLegalUci(fen, oppUci)) return '';
+        const nextFen = applyUciToFen(fen, oppUci);
+        if (!nextFen) return '';
+        const parsed = parseFen(nextFen);
+        if (!parsed || parsed.turn !== currentAnalysis.myColor) return '';
+
+        const pos = getCachedPosition(nextFen);
+        const moves = pos && pos.legalMoves;
+        if (!moves || !moves.length) return '';
+        const ctx = {
+            nonPawnMat: 26,
+            myCp: 0,
+            lastOpponentToSq: oppUci.slice(2, 4)
+        };
+        let best = null;
+        let bestScore = -Infinity;
+        for (let i = 0; i < moves.length; i++) {
+            const m = moves[i];
+            const s = scoreHumanCandidate(nextFen, { uci: m.uci }, ctx);
+            if (s && s.bonus > bestScore) {
+                bestScore = s.bonus;
+                best = m;
+            }
+        }
+        return best ? best.uci : '';
+    }
+
     function updatePremoveUI() {
         if (!ui || !ui.premoveBox) return;
         ui.premoveBox.classList.toggle('active', !!CONFIG.premoveMode);
@@ -3153,7 +3187,7 @@ function initChessHelper(options) {
             currentAnalysis.myColor === currentAnalysis.turnColor &&
             !currentAnalysis.isGameOver;
         const uci = CONFIG.premoveMode && !myTurn && !currentAnalysis.isGameOver
-            ? (currentAnalysis.good && currentAnalysis.good.uci) || ''
+            ? predictUserPremove()
             : '';
         CONFIG.premoveUci = uci;
         const fmt = uci ? formatUciWithSan(currentAnalysis.fen, uci) : null;

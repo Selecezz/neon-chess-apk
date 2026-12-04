@@ -135,10 +135,12 @@ Output APK: `platforms/android/app/build/outputs/apk/debug/app-debug.apk`
 
 Toggle **Premove: ON** in the HUD. While it is on, board arrows are hidden and the
 HUD shows the top candidate as text (`PREMOVE: Nf3 (g1f3)`) during the opponent's
-turn. A hollow piece-style marker shows the destination square (no arrow). Press
-**SET** to queue that premove with pointer input — nothing is executed automatically;
-chess.com then draws its own native hollow/ghost piece for the queued premove. The
-setting persists in `localStorage`.
+turn. The candidate is **our reply**, not the opponent's PV: the helper applies the
+predicted opponent move and picks our most natural response from the resulting
+position. A hollow piece-style marker shows the destination square (no arrow).
+Press **SET** to queue that premove with pointer input — nothing is executed
+automatically; chess.com then draws its own native hollow/ghost piece for the queued
+premove. The setting persists in `localStorage`.
 
 ## Chess.com App Injector (v1.1.1)
 
